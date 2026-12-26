@@ -16,11 +16,16 @@ android {
         versionCode = 3
         versionName = "0.2.1-phase1b1"
 
+        buildConfigField("boolean", "ENABLE_PROFILING_CONTROLS", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        debug {
+            buildConfigField("boolean", "ENABLE_PROFILING_CONTROLS", "true")
+        }
         release {
+            buildConfigField("boolean", "ENABLE_PROFILING_CONTROLS", "false")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -29,6 +34,7 @@ android {
         create("profileable") {
             initWith(getByName("release"))
             isDebuggable = false
+            buildConfigField("boolean", "ENABLE_PROFILING_CONTROLS", "true")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             optimization {

@@ -118,8 +118,8 @@ fun AudioDiagnosticsScreen(
                 )
             }
 
-            if (BuildConfig.DEBUG) {
-                item(key = "debug_mode") {
+            if (BuildConfig.ENABLE_PROFILING_CONTROLS) {
+                item(key = "profiling_mode") {
                     DebugTelemetryModeCard(
                         displayModeFlow = displayModeFlow,
                         onDisplayModeChange = onDisplayModeChange
@@ -677,8 +677,8 @@ private fun DebugTelemetryModeCard(
 ) {
     val currentMode by displayModeFlow.collectAsStateWithLifecycle()
     DiagnosticSectionCard(
-        title = "Debug Profiling Isolation",
-        accentTag = "DEBUG ONLY"
+        title = "Telemetry Isolation",
+        accentTag = "PROFILING"
     ) {
         Text(
             text = currentMode.label,

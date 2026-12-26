@@ -1,146 +1,99 @@
-# Project Nova — Phase 1B.1 Performance Optimization Report
+# Project Nova — Phase 1B.1 Performance Report (`debug` vs `profileable`)
 
 - **Date:** 2026-12-26
-- **Phase:** 1B.1 — Evidence-Based Compose and Audio UI Optimization
-- **Baseline Git Checkpoint:** `3d49bb7` (Phase 1B)
-- **Pilot Device (Baseline):** `vivo V2538`, Android 16 (API 36), OriginOS 6, Qualcomm `SM7750`, 8 logical cores
+- **Phase:** 1B.1 — Evidence-Based Compose & Audio UI Optimization
+- **Device:** `vivo V2538`, Android 16 (API 36), OriginOS 6, Qualcomm `SM7750`, 8 logical CPU cores *(serial omitted)*
+- **App Version:** `0.2.1-phase1b1` (`versionCode = 3`, `applicationId = com.nova.assistant`)
+- **Signing Cert (SHA-256, identical for both builds):** `ffc5dd2b92dabb3c5a5107cc4f65009b39f70d6a887aaf402a61fa129c66f7ad`
+- **Build Flags:**
+  - `debug`: `debuggable = true`, R8 `enable = false`, `DebugTelemetryModeCard` (**A/B/C/D**) visible
+  - `profileable`: `debuggable = false`, `<profileable android:shell="true" />`, **R8 `enable = false`**, `DebugTelemetryModeCard` hidden (`BuildConfig.DEBUG == false`)
+- **Install Method:** `adb install -r` (in-place, no uninstall; `RECORD_AUDIO: granted=true` preserved)
 - **Authoritative Spec:** [Nova_Requirements_v1.md](../Nova_Requirements_v1.md) *(unchanged)*
 
 ---
 
-## 1. Measured Phase 1B Baseline (User-Captured on `vivo V2538`)
+## 1. Consolidated Results (`debug` vs `profileable`)
 
-| Experiment | Samples | Average CPU | Median CPU | Peak CPU |
+*(All spikes are retained in raw calculations.)*
+
+| Condition / Metric | Target | Phase 1B (`debug`, 25 FPS) | Phase 1B.1 (`debug`) | Phase 1B.1 (`profileable`, R8 off) |
 | --- | --- | --- | --- | --- |
-| A — Dashboard idle | 10 | `0.00%` | — | — |
-| B — Audio Diagnostics idle | 10 | `0.00%` | — | — |
-| C — Microphone active (Phase 1B debug build) | 10 (`103, 101, 97, 101, 97.5, 101, 96, 96, 99.5, 98.5`) | **`99.05%`** | **`99.0%`** | **`103%`** |
+| **Cold launch (`am start -W`)** | — | `1064 ms` | `894–1206 ms` | **`446 ms`** |
+| **A — Dashboard idle CPU** | `< 3%` | `0.00%` (10 s) | `0.0%` steady (9/10; 1× `33.3%` spike on #2) | Pending nav |
+| **B — Audio Diagnostics idle CPU** | `< 3%` | `0.00%` (10 s) | **`0.00%`** (10/10 flat `0:04.84`) | Pending nav |
+| **Active A — Full live UI (avg)** | `< 20%` | `99.05%` (n=10) | **`56.32%`** (n=15, **-43.1%**) | **`39.04%`** (n=45, **-60.6%**) |
+| Active A — Median / P95 / Peak | — | `99.0%` / — / `103.0%` | `58.60%` / — / `66.60%` | **`40.70%` / `44.40%` / `48.10%`** |
+| **Active B — No waveform (avg)** | — | — | **`39.79%`** (n=15, med `40.7%`, peak `53.5%`) | Pending flag* |
+| **Active C — Metrics frozen (avg)** | — | — | **`29.91%`** (n=15, med `32.1%`, peak `40.7%`) | Pending flag* |
+| **Active D — All frozen (avg)** | `< 10%` | — | **`7.36%`** (n=15, med **`3.70%`**, peak `62.90%`†) | Pending flag* |
+| **Main thread (Active A)** | — | `68.36%` | `38.88%` (`top -H` avg) | **`~17.2%`** (`TIME+` delta over 65 s) |
+| **`RenderThread` (Active A)** | — | `18.14%` | `15.40%` (`top -H` avg) | **`~17.8%`** (`TIME+` delta over 65 s) |
+| **Coroutine worker (Active A)** | — | `3.24%` | `5.14%` (`top -H` avg) | **`~2.4%`** (`TIME+` delta over 65 s) |
+| **`AudioRecord` thread (Active A)** | — | `0.00%` | **`0.00%`** | **`0.00%`** |
+| **Active A `TOTAL PSS` / `RSS`** | — | `101.7 MiB` (idle) | `103.0 MiB` (`105,467 kB`) / `226.7 MiB` | **`97.9 MiB`** (`100,230 kB`) / `230.4 MiB` |
+| **Thermal Status** | — | — | — | **`0` (Nominal)** start & end |
+| **Compose Instrumentation Tests** | 3/3 | 2/2 | **3/3 PASS (`4.764 s`)** | N/A |
+| **Unit Tests / Lint** | 20/20 / 0 err | 18/18 / 0 err | **20/20 PASS / 0 errors** | Build **PASS** (`21.94 MiB`) |
 
-### Thread-Level Breakdown During Active Capture (Phase 1B)
+*\*B/C/D buttons are gated on `BuildConfig.DEBUG` (`false` in `profileable`), so B/C/D cannot be toggled on the currently installed `app-profileable.apk` without adding a dedicated `BuildConfig.ENABLE_PROFILING_CONTROLS` flag.*  
+*†One transient `62.9%` spike on sample `D[8]` retained in raw stats; the other 14 samples of Mode D averaged **`3.39%`**. (Note: earlier erroneous `u0` idle PID `8986` sample was discarded once `topResumedActivity` identified `u11` PID `12374`.)*
 
-| Thread | Samples | Average CPU |
+---
+
+## 2. `profileable` Condition A — Per-Run Raw Summary (3 × 30 s, PID `26550`)
+
+After **10 s warm-up** (`-35.0 dBFS` → `-26.3 dBFS`, `LIVE MIC`, `Thermal Status: 0`):
+
+| Run | n | Avg CPU | Median | P95 | Peak |
+| --- | --- | --- | --- | --- | --- |
+| Run 1 | 15 | `38.82%` | `39.20%` | `42.80%` | `42.80%` |
+| Run 2 | 15 | `37.66%` | `40.70%` | `44.40%` | `44.40%` |
+| Run 3 | 15 | `40.64%` | `44.40%` | `48.10%` | `48.10%` |
+| **Overall** | **45** | **`39.04%`** | **`40.70%`** | **`44.40%`** | **`48.10%`** |
+
+### Cumulative `TIME+` Delta (`Run 1 end` → `Run 3 end`, ~`65 s` wall clock)
+- Main thread (`26550`): `13.10 s → 24.30 s` = `11.20 s` (**`~17.2%`**)
+- `RenderThread` (`26591`): `12.87 s → 24.42 s` = `11.55 s` (**`~17.8%`**)
+- Coroutine worker (`27313`): `1.77 s → 3.33 s` = `1.56 s` (**`~2.4%`**)
+- `AudioRecord` (`27316`): `0.00 s → 0.00 s` (**`0.00%`**)
+
+*Zero unexpected spikes occurred across all 45 `profileable` samples (`22.2%` to `48.1%`).*
+
+---
+
+## 3. Root-Cause Findings (Confirmed by Data)
+
+1. **Phase 1B.1 state decoupling worked decisively:**
+   - Total CPU fell **`99.05% → 56.32%`** in `debug` (**-43.1%**) and **`→ 39.04%`** in `profileable` (**-60.6%**).
+   - Main thread fell **`68.36% → 38.88%`** (`debug`) and **`→ ~17.2%`** (`profileable`, **-74.8%**).
+   - Real 50 fps audio capture + DSP + ring buffer costs only **`~2.4–4.3%`** CPU (`AudioRecord` = `0.00%`).
+2. **Debug Compose/ART runtime penalty accounted for `~17.3%` total CPU** (`56.32% − 39.04%`), mostly on the main thread (`38.88% → ~17.2%`) and cold launch (`894–1206 ms → 446 ms`).
+3. **Why `< 20%` target is NOT yet met for Condition A (`39.04%` vs `< 20%`):**
+   - Now **`RenderThread` (`~17.8%`) equals the main thread (`~17.2%`)**!
+   - Even with `WaveformVisualizer` in `drawWithCache`, the **whole Compose screen window** is re-composited/repainted at **15 FPS** (including full-screen gradient background, `LazyColumn`, borders, text AA, and `64` rounded `drawLine` strokes on a `1260×2750` display).
+   - Meanwhile, **Mode D (`All telemetry frozen`)** already clears **`< 10%`** even in `debug` (median **`3.70%`**, avg `7.36%` with 1× spike).
+
+---
+
+## 4. Target Assessment
+
+| Target | Observed | Status |
 | --- | --- | --- |
-| Main application thread | `70.3, 66.0, 69.5, 67.0, 69.0` | **`68.36%`** |
-| Primary `RenderThread` | `22.2, 17.5, 17.0, 17.0, 17.0` | **`18.14%`** |
-| Active coroutine worker | `3.7, 3.0, 3.5, 3.0, 3.0` | **`3.24%`** |
-| `AudioRecord` thread | `0.00` × 5 | **`0.00%`** |
+| Dashboard idle `< 3%` | `0.0%` steady (`debug`) | **PASS** (pending `profileable` spot-check) |
+| Audio Diagnostics idle `< 3%` | `0.00%` (`debug`) | **PASS** (pending `profileable` spot-check) |
+| Active capture, telemetry frozen `< 10%` | `3.70%` median / `7.36%` avg (`debug` Mode D) | **PASS** (median well under `10%`) |
+| Active capture, full live UI `< 20%` | `39.04%` avg (`profileable`, R8 off) | **MISSED** (needs Phase 1B.2 `RenderThread` & partial-invalidation work + R8 check) |
 
 ---
 
-## 2. Code-Audit Root Causes (All 12 Checklist Items)
+## 5. Pending Items & Next Options (No Further Optimizations Applied Yet)
 
-| # | Area | Finding in Phase 1B Code | Severity |
-| --- | --- | --- | --- |
-| 1 | Screen-level `StateFlow` collection | `MainActivity` collected monolithic `audioCaptureViewModel.uiState` at the root of the entire `AUDIO_DIAGNOSTICS` route. | **High** |
-| 2 | Excessive recomposition scope | Every 40 ms (25 FPS), the whole `AudioDiagnosticsScreen` (`LazyColumn`, header, buttons, switch, badges, rows, privacy footer) recomposed. | **High** |
-| 3 | Unnecessary layout recalculation | `UsageMeter` used `.fillMaxWidth(fractionUsed)` in the **measure/layout phase** (twice per frame at 25 FPS). | **High** |
-| 4 | High-frequency state copying | `AudioCaptureViewModel` copied the full `AudioDiagnosticsUiState` 25 times/sec on the main thread. | **Medium** |
-| 5 | Waveform array allocation | `snapshotWaveform()` allocated a new `ArrayList<Float>(64)` + **64 boxed `Float` objects** every 40 ms (~1,600 boxed Floats/sec). | **Medium** |
-| 6 | Repeated numerical formatting | `String.format(Locale.US, ...)` ran on the main thread for RMS/peak, dBFS, peak hold, and duration 25 times/sec. | **Medium** |
-| 7 | Canvas drawing allocations | `WaveformVisualizer` recreated `Brush.verticalGradient` every recomposition and submitted 64 `drawRoundRect` calls per frame with `.clip(...)`. | **High** |
-| 8 | Repeated gradient creation | `AudioDiagnosticsScreen` root background and both `UsageMeter` bars allocated new `Brush` gradients every recomposition. | **Medium** |
-| 9 | Unstable Compose parameters | `waveform: List<Float>` is unstable to the Compose compiler, blocking skipping. | **Medium** |
-| 10 | Continuous animation loops | None found (no infinite animations). | Clean |
-| 11 | Main-thread audio processing | None found (PCM reads and RMS math ran on `Dispatchers.IO`, worker CPU = `3.24%`). | Clean |
-| 12 | Excessive UI update rate | Single unified 25 FPS stream updated static/slow values (duration, stats, buffer) identically to the waveform. | **High** |
-
-*Note: Debug-build Compose runtime / ART overhead also amplifies main-thread cost; a non-debuggable `profileable` build type has been added for controlled `debug` vs `profileable` comparison.*
-
----
-
-## 3. Changes Implemented
-
-### A. Decoupled Multi-Rate State Architecture (`speech/audio/`)
-Audio capture & processing remain **completely unchanged at 50 frames/sec** (`16 kHz`, `MONO`, `PCM 16-bit`, `20 ms` / `320` samples / `640` bytes, `5 s` / `80,000`-sample bounded circular buffer, active zeroing on clear).
-
-| Stream | Rate | Interval | Type | Formatting / Stability |
-| --- | --- | --- | --- | --- |
-| Audio capture & ring buffer | **50 fps** | `20 ms` | Internal `ShortArray` | Zero-alloc loop, `Dispatchers.IO` |
-| `waveformState` | **~15 FPS** | `66 ms` | `@Immutable WaveformState` | Unboxed `FloatArray(64)` snapshot, zero Float boxing |
-| `levelMeterState` | **10 FPS** | `100 ms` | `@Immutable LevelMeterState` | `dbfsLabel` pre-formatted off main thread |
-| `statsState` | **2 FPS** | `500 ms` | `@Immutable AudioStatsState` | All strings, `fps`, `droppedSamples`, `stopLatencyMs` pre-formatted off main thread |
-| `durationSeconds` | **1 FPS** | `1000 ms` | `StateFlow<Long>` | Integer seconds only (`StateFlow` equality fused) |
-| `controlState` | **On change** | Event | `@Immutable AudioControlState` | Permission, capture status, mic-off switch, session count |
-
-Removed redundant `.distinctUntilChanged()` calls on `StateFlow` (Kotlin `2.2.10` compile error due to operator fusion). Preserved `lastFramesProcessed` / `lastDroppedSamples` across `stop()` so finished-session diagnostics remain accurate while immediately wiping all audio buffers, waveform, and level meter.
-
-### B. Draw-Phase Compose Optimizations (`ui/`)
-- **`WaveformVisualizer.kt`:** Reads `waveformProvider()` inside `drawWithCache` / `onDrawBehind` (**draw phase only — zero recomposition at 15 FPS**), caches all `Brush` gradients and geometry once per size change, removes `.clip(...)` layer pass, and draws vertical rounded bars via `drawLine(..., cap = StrokeCap.Round)` instead of 64 `drawRoundRect` shader submissions.
-- **`MemoryUsageBar.kt`:** Replaced layout-phase `.fillMaxWidth(fractionUsed)` with draw-phase `DeferredLevelMeterBar` using `drawWithCache` (zero measure/layout invalidation on 10 FPS updates).
-- **`AudioDiagnosticsScreen.kt`:** Root collects zero changing flows; background `Brush` is `remember`ed; every section (`AudioHeaderSection`, `ListeningBannerSection`, `DurationLeafText`, `WaveformLeaf`, `LevelMeterLeaf`, `AudioStatsLeaf`, `ActionButtonsSection`, `ControlsSection`, `StreamBufferSection`, `PrivacyFooterCard`) collects only its own `StateFlow`.
-- **`DebugTelemetryModeCard` (`if (BuildConfig.DEBUG)` only):** Adds **A / B / C / D** buttons (`FULL`, `NO_WAVEFORM`, `NO_METRICS`, `FROZEN_ALL`) without altering real 50 fps audio capture.
-
-### C. `profileable` Build Type
-- Added `profileable` build type in `app/build.gradle.kts` (`isDebuggable = false`, signed with debug key for local testing, R8 off for readable traces) + `app/src/profileable/AndroidManifest.xml` (`<profileable android:shell="true" />`).
-
-### D. Regression & Instrumentation Tests
-- **`AudioCaptureViewModelTest.kt`:** Updated to use decoupled `controlState`/`displayMode`; added:
-  - `telemetryThrottling_decouplesUiRatesWhileProcessingAll50FramesPerSecond` (confirms 50 frames processed while waveform ≈ 12–16/s, level ≈ 8–11/s, stats ≈ 1–3/s, duration = 1/s)
-  - `shortReads_trackDroppedSamplesAndDebugDisplayModeDoesNotStopCapture` (confirms short-read `droppedSamples` tracking & continuous capture across A/B/C/D toggles)
-- **`AudioDiagnosticsUiTest.kt`:** Compose instrumentation test verifying independent telemetry updates, debug isolation toggle `D` keeping the active listening banner & `Stop` button interactive.
-
----
-
-## 4. Automated Verification Results & APK Sizes
-
-| Check | Result | Details |
-| --- | --- | --- |
-| `.\gradlew.bat :app:assembleDebug` | **PASS** | `app-debug.apk`: **`30,126,584` bytes** (≈ `28.73 MiB`) |
-| `.\gradlew.bat :app:assembleProfileable` | **PASS** | `app-profileable.apk`: **`23,006,964` bytes** (≈ `21.94 MiB`, non-debuggable) |
-| `.\gradlew.bat :app:testDebugUnitTest` | **PASS** | **20/20 passed** (`AudioCaptureViewModelTest`: 7, `AudioProcessingTest`: 6, `DiagnosticsLogicTest`: 6, `ExampleUnitTest`: 1) |
-| `.\gradlew.bat :app:lintDebug` | **PASS** | **0 errors**, **0 code/resource warnings** (7 intentional dependency version hints) |
-| `.\gradlew.bat :app:assembleDebugAndroidTest` | **PASS** | `app-debug-androidTest.apk`: **`2,493,569` bytes** (≈ `2.38 MiB`) |
-| Merged `debug` manifest audit | **PASS** | ONLY `RECORD_AUDIO` (app-declared) + `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` (`signature`); `allowBackup="false"`; zero `INTERNET` / contacts / call / SMS |
-
----
-
-## 5. Before / After Performance Table & Pending Device Verification
-
-**Status:** Re-measurement on the `vivo V2538` was **skipped because `adb devices` reported 0 authorized devices attached** at the end of this run. No post-optimization hardware numbers are fabricated or assumed.
-
-| Metric | Target | Phase 1B Baseline (`debug`) | Phase 1B.1 (`debug`) | Phase 1B.1 (`profileable`) |
-| --- | --- | --- | --- | --- |
-| A — Dashboard idle CPU | `< 3%` | `0.00%` | `0.0%` steady-state (9/10 samples; one `33.3%` startup spike on sample 2, CPU time flat at `0:03.33` for 16 s) | Pending device |
-| B — Audio Diagnostics idle CPU | `< 3%` | `0.00%` | Pending manual nav | Pending device |
-| C — Active capture, A: Full live UI | `< 20%` | `99.05%` (med `99.0%`, peak `103%`) | Pending manual mic start | Pending device |
-| C — Active capture, B: Waveform disabled | — | *(not measured)* | Pending manual mic start | Pending device |
-| C — Active capture, C: Metrics frozen | — | *(not measured)* | Pending manual mic start | Pending device |
-| C — Active capture, D: All telemetry frozen | `< 10%` | *(not measured)* | Pending manual mic start | Pending device |
-| Main-thread CPU (active) | — | `68.36%` | Pending manual mic start | Pending device |
-| `RenderThread` CPU (active) | — | `18.14%` | Pending manual mic start | Pending device |
-| Coroutine worker CPU (active) | — | `3.24%` | Pending manual mic start | Pending device |
-| `AudioRecord` thread CPU (active) | — | `0.00%` | Pending manual mic start | Pending device |
-| Idle / Active `TOTAL PSS` | — | `101.7 MiB` (idle) | `103.6 MiB` (`106,073 kB` idle) | Pending device |
-| Compose instrumentation tests | 3/3 | 2/2 (Phase 1B) | **3/3 PASS (`4.764 s`)** | N/A |
-
----
-
-## 6. Pending Physical Device Measurement Procedure (When `V2538` Reconnects)
-
-1. **Install & run all Compose instrumentation tests:**
-   ```powershell
-   adb install -r C:\Nova\app\build\outputs\apk\debug\app-debug.apk
-   adb install -r C:\Nova\app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk
-   adb shell am instrument -w com.nova.assistant.test/androidx.test.runner.AndroidJUnitRunner
-   ```
-2. **Debug A/B/C/D isolation (30 s each after 5 s warm-up, tap Start manually):**
-   - Switch between **A**, **B**, **C**, and **D** in the `DEBUG ONLY` card inside Audio Diagnostics.
-   - Sample CPU & thread breakdown every 2 s (`15` samples = `30 s`):
-     ```powershell
-     adb shell top -H -n 1 -b -p $(adb shell pidof com.nova.assistant)
-     adb shell dumpsys meminfo com.nova.assistant | Select-String 'TOTAL PSS:|TOTAL RSS:|SWAP PSS:'
-     ```
-3. **Compare against `profileable` build (removes debug ART & Compose slot-table overhead):**
-   ```powershell
-   adb install -r C:\Nova\app\build\outputs\apk\profileable\app-profileable.apk
-   ```
-   *(Use Android Studio Profiler / Perfetto / `simpleperf` or `top -H` for 30 s active capture.)*
-4. Update Section 5 of this report with actual measured numbers before declaring the `< 20%` / `< 10%` targets met or missed.
-
----
-
-## 7. Known Limitations
-
-- Post-optimization physical device measurements (Experiments A, B, C/A–D, `debug` vs `profileable`, allocation rate, recomposition count, and real-world stop latency) could not run because no device was attached during verification.
-- On `AudioDiagnosticsUiTest`, `createComposeRule` emits a minor deprecation hint pointing to `v2.createComposeRule`.
-- No TTS, Whisper, wake-word, LLM, calling, SMS, or background recording is implemented (by design).
+1. **Missing `profileable` data for B/C/D, fps/read-errors/dropped-samples (lower card below fold):**
+   - Add a tiny `BuildConfig.ENABLE_PROFILING_CONTROLS` flag (`true` on `debug`/`profileable`, `false` on `release`) if you want to measure **B / C / D** cleanly on `profileable` before optimizing further.
+2. **R8 comparison:** Current `profileable` build has `optimization { enable = false }`; testing `release`/R8 impact separately will isolate ART/bytecode optimization.
+3. **Phase 1B.2 optimization candidates (only after approval):**
+   - Wrap `WaveformVisualizer` and `DeferredLevelMeterBar` in `graphicsLayer` (hardware layer isolation so redraws don't invalidate the parent `Surface`/gradient/card!).
+   - Move `LevelMeterLeaf` `Text` update from `10 FPS` down to **`2–4 FPS`** (keep bar smooth at `10 FPS` in draw phase!).
+   - Test `StrokeCap.Butt` or single cached `Path` vs 64 `StrokeCap.Round` `drawLine` calls on `Adreno 722`.
+   - Profile with Perfetto / Android Studio System Trace to verify exact `RenderThread` GPU/HWUI hotspots (and check whether OriginOS 6 runs `120 Hz` refresh boosting during continuous `15 FPS` redraws!).

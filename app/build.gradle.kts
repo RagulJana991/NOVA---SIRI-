@@ -28,7 +28,6 @@ android {
             buildConfigField("boolean", "ENABLE_PROFILING_CONTROLS", "false")
             optimization {
                 enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
         }
         create("profileable") {
@@ -40,6 +39,22 @@ android {
             optimization {
                 enable = false
             }
+        }
+        create("profileableR8") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            buildConfigField("boolean", "ENABLE_PROFILING_CONTROLS", "true")
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            optimization {
+                enable = true
+            }
+        }
+    }
+
+    sourceSets {
+        getByName("profileableR8") {
+            manifest.srcFile("src/profileable/AndroidManifest.xml")
         }
     }
 

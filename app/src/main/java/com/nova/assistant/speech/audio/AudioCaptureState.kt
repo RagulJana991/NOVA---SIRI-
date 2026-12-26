@@ -50,8 +50,8 @@ enum class AudioSourceError(val label: String?) {
 }
 
 /**
- * Debug-only telemetry isolation modes for controlled A/B/C/D CPU measurements.
- * Does NOT alter real audio capture or processing.
+ * Profiling telemetry isolation modes (enabled on debug & profileable builds only;
+ * strictly disabled in release builds). Never alters real 50 fps audio processing.
  */
 enum class TelemetryDisplayMode(val label: String, val shortCode: String) {
     FULL("A: Full live UI", "A"),
@@ -91,9 +91,8 @@ data class AudioControlState(
 }
 
 /**
- * High-frequency bounded waveform snapshot (15 FPS target).
- * Holds an immutable-after-publish [FloatArray] snapshot (never exposed mutably).
- * Zero Float boxing compared to List<Float>.
+ * Bounded waveform snapshot updated on the shared 10 FPS visualization tick.
+ * Uses an immutable-after-publish [FloatArray] snapshot (zero Float boxing).
  */
 @Immutable
 class WaveformState(
@@ -124,24 +123,25 @@ class WaveformState(
 }
 
 /**
- * Medium-frequency audio level meter state (10 FPS target).
- * Pre-formatted label avoids repeated String.format calls on the main thread.
+ * Draw-phase audio level meter state updated on the shared 10 FPS visualization tick.
+ * Formatted numerical text lives in [AudioStatsState] (2 FPS) so text layout never runs at 10 FPS.
  */
 @Immutable
 data class LevelMeterState(
     val normalizedAmplitude: Float = 0f,
-    val dbfs: Double = AudioFrameMetrics.SILENCE_FLOOR_DBFS,
-    val dbfsLabel: String = "-∞ dBFS",
     val isClipping: Boolean = false,
     val isActive: Boolean = false
 )
 
 /**
- * Low-frequency numerical audio statistics state (2 FPS target).
- * Pre-formatted labels are produced off the main thread.
+ * Low-frequency numerical audio statistics state updated at 2 FPS (every 5th shared tick).
+ * Pre-formatted labels are computed off the main thread and skipped when unchanged.
  */
 @Immutable
 data class AudioStatsState(
+    val dbfs: Double = AudioFrameMetrics.SILENCE_FLOOR_DBFS,
+    val dbfsLabel: String = "-∞ dBFS",
+    val levelPercentLabel: String = "0%",
     val rms: Double = 0.0,
     val peak: Double = 0.0,
     val rmsPeakLabel: String = "0.0000 / 0.0000",
@@ -168,7 +168,7 @@ data class AudioStatsState(
 )
 
 /**
- * Aggregated telemetry snapshot kept at low frequency (2 FPS) for diagnostics/tests.
+ * Aggregated telemetry snapshot kept at 2 FPS for diagnostics/tests.
  */
 @Immutable
 data class AudioTelemetrySnapshot(
@@ -199,6 +199,8 @@ object AudioTelemetryFormatting {
         if (dbfs <= AudioFrameMetrics.SILENCE_FLOOR_DBFS + 0.1) return "-∞ dBFS"
         return String.format(Locale.US, "%.1f dBFS", dbfs)
     }
+
+    fun formatPercent(normalized: Float): String = "${(normalized.coerceIn(0f, 1f) * 100f).toInt()}%"
 
     fun formatRmsPeak(rms: Double, peak: Double): String =
         String.format(Locale.US, "%.4f / %.4f", rms, peak)

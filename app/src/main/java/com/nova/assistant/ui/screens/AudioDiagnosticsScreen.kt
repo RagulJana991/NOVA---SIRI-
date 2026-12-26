@@ -31,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,20 +80,10 @@ fun AudioDiagnosticsScreen(
     onOpenSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val backgroundBrush = remember {
-        Brush.verticalGradient(
-            colors = listOf(
-                NovaPalette.ElectricBlueSoft.copy(alpha = 0.34f),
-                NovaPalette.Background,
-                NovaPalette.Background
-            )
-        )
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(backgroundBrush)
+            .background(NovaPalette.Background)
     ) {
         LazyColumn(
             modifier = Modifier
@@ -130,7 +119,7 @@ fun AudioDiagnosticsScreen(
             item(key = "waveform_and_level") {
                 DiagnosticSectionCard(
                     title = "Live Waveform & Level",
-                    accentTag = "15 / 10 / 2 FPS"
+                    accentTag = "10 / 2 FPS"
                 ) {
                     WaveformLeaf(
                         waveformStateFlow = waveformStateFlow,
@@ -139,6 +128,7 @@ fun AudioDiagnosticsScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     LevelMeterLeaf(
                         levelMeterStateFlow = levelMeterStateFlow,
+                        statsStateFlow = statsStateFlow,
                         displayModeFlow = displayModeFlow
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -333,6 +323,7 @@ private fun WaveformLeaf(
 @Composable
 private fun LevelMeterLeaf(
     levelMeterStateFlow: StateFlow<LevelMeterState>,
+    statsStateFlow: StateFlow<AudioStatsState>,
     displayModeFlow: StateFlow<TelemetryDisplayMode>
 ) {
     val displayMode by displayModeFlow.collectAsStateWithLifecycle()
@@ -367,25 +358,34 @@ private fun LevelMeterLeaf(
 
     val levelState = levelMeterStateFlow.collectAsStateWithLifecycle()
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Live audio level (${levelState.value.dbfsLabel})",
-                style = MaterialTheme.typography.bodySmall,
-                color = NovaPalette.TextMuted
-            )
-            Text(
-                text = "${(levelState.value.normalizedAmplitude * 100f).roundToInt()}%",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (levelState.value.isClipping) NovaPalette.StatusAlert else NovaPalette.Cyan
-            )
-        }
+        // Formatted numerical text updates at 2 FPS via statsStateFlow (not 10 FPS).
+        LevelMeterHeaderRow(statsStateFlow = statsStateFlow)
         Spacer(modifier = Modifier.height(6.dp))
         DeferredLevelMeterBar(
             fractionProvider = { if (levelState.value.isActive) levelState.value.normalizedAmplitude else 0f },
             isWarningProvider = { levelState.value.isClipping }
+        )
+    }
+}
+
+@Composable
+private fun LevelMeterHeaderRow(
+    statsStateFlow: StateFlow<AudioStatsState>
+) {
+    val stats by statsStateFlow.collectAsStateWithLifecycle()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = "Live audio level (${stats.dbfsLabel})",
+            style = MaterialTheme.typography.bodySmall,
+            color = NovaPalette.TextMuted
+        )
+        Text(
+            text = stats.levelPercentLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (stats.isClipping) NovaPalette.StatusAlert else NovaPalette.Cyan
         )
     }
 }

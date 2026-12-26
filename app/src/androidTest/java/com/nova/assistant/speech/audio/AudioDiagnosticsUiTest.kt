@@ -36,8 +36,6 @@ class AudioDiagnosticsUiTest {
         val levelFlow = MutableStateFlow(
             LevelMeterState(
                 normalizedAmplitude = 0.4f,
-                dbfs = -24.0,
-                dbfsLabel = "-24.0 dBFS",
                 isActive = true
             )
         )

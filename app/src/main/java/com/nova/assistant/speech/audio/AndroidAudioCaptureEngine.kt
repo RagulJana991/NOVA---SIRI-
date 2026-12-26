@@ -8,6 +8,7 @@ import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.Build
+import android.util.Log
 import com.nova.assistant.core.Clock
 import com.nova.assistant.core.SystemClockProvider
 import kotlinx.coroutines.CancellationException
@@ -69,6 +70,12 @@ class AndroidAudioCaptureEngine(
     @Volatile
     private var lastDroppedSamples: Long = 0L
 
+    @Volatile
+    private var lastReadErrors: Long = 0L
+
+    @Volatile
+    private var lastFramesPerSecond: Double = 0.0
+
     private val _status = MutableStateFlow(CaptureStatus.IDLE)
     override val status: StateFlow<CaptureStatus> = _status.asStateFlow()
 
@@ -102,6 +109,8 @@ class AndroidAudioCaptureEngine(
             _status.value = CaptureStatus.INITIALIZING
             lastFramesProcessed = 0L
             lastDroppedSamples = 0L
+            lastReadErrors = 0L
+            lastFramesPerSecond = 0.0
             ringBuffer.clear()
             silenceDetector.reset()
             resetTelemetryStreams(keepStopLatency = true, preserveSessionCounters = false)
@@ -162,6 +171,7 @@ class AndroidAudioCaptureEngine(
         _lastError.value = nextError
         _status.value = nextStatus
         resetTelemetryStreams(keepStopLatency = true)
+        logIntegritySummary(event = "stop:$reason")
     }
 
     override fun clearBuffer() {
@@ -190,10 +200,17 @@ class AndroidAudioCaptureEngine(
         var clippingCount = 0L
         var peakHoldDbfs = AudioFrameMetrics.SILENCE_FLOOR_DBFS
         var recordingDurationMs = 0L
-        var lastWaveformEmitMs = 0L
-        var lastLevelEmitMs = 0L
-        var lastStatsEmitMs = 0L
+        var lastUiTickMs = 0L
+        var uiTickCount = 0L
+        var lastLogMs = 0L
         var sessionStartMs = 0L
+        var prevDbfs = Double.NaN
+        var prevDbfsLabel = "-∞ dBFS"
+        var prevLevelPctLabel = "0%"
+        var prevRmsPeakLabel = "0.0000 / 0.0000"
+        var prevPeakHoldLabel = "-∞ dBFS"
+        var prevSilenceLabel = "00:00.0"
+        var prevFpsLabel = "0.0 fps"
         var terminalStatus: CaptureStatus? = null
         var terminalError: AudioSourceError = AudioSourceError.NONE
 
@@ -214,9 +231,8 @@ class AndroidAudioCaptureEngine(
             _status.value = CaptureStatus.LISTENING
             val startNow = clock.currentTimeMillis()
             sessionStartMs = startNow
-            lastWaveformEmitMs = startNow
-            lastLevelEmitMs = startNow
-            lastStatsEmitMs = startNow
+            lastUiTickMs = startNow
+            lastLogMs = startNow
 
             var consecutiveErrors = 0
             while (isRunning.get()) {
@@ -233,6 +249,7 @@ class AndroidAudioCaptureEngine(
 
                 if (readCount < 0) {
                     readErrors += 1
+                    lastReadErrors = readErrors
                     consecutiveErrors += 1
                     if (readCount == AudioRecord.ERROR_DEAD_OBJECT || consecutiveErrors >= MAX_CONSECUTIVE_READ_ERRORS) {
                         terminalStatus = CaptureStatus.ERROR
@@ -248,7 +265,6 @@ class AndroidAudioCaptureEngine(
                 }
 
                 if (readCount < config.samplesPerFrame) {
-                    // Short read means fewer samples than one nominal 20 ms frame.
                     droppedSamples += (config.samplesPerFrame - readCount).toLong()
                     lastDroppedSamples = droppedSamples
                 }
@@ -265,15 +281,20 @@ class AndroidAudioCaptureEngine(
                 if (metrics.isClipping) clippingCount += 1
                 if (metrics.dbfs > peakHoldDbfs) peakHoldDbfs = metrics.dbfs
 
-                // Push one normalized amplitude point per frame into fixed-size waveform ring.
                 waveformScratch[waveformWriteCursor] = metrics.normalizedAmplitude
                 waveformWriteCursor = (waveformWriteCursor + 1) % waveformScratch.size
 
                 val nowMs = clock.currentTimeMillis()
+                val elapsedSec = ((nowMs - sessionStartMs).coerceAtLeast(1L)) / 1000.0
+                lastFramesPerSecond = framesProcessed.toDouble() / elapsedSec
 
-                // 1) Waveform stream (~15 FPS): bounded unboxed FloatArray snapshot (never 80k samples).
-                if (nowMs - lastWaveformEmitMs >= config.waveformEmitIntervalMs) {
-                    lastWaveformEmitMs = nowMs
+                // Single shared visualization tick (10 FPS / 100 ms by default).
+                // Safety-critical events bypass this tick via stop() / _status.
+                if (nowMs - lastUiTickMs >= config.uiTickIntervalMs) {
+                    lastUiTickMs = nowMs
+                    uiTickCount += 1
+
+                    // Every tick (10 FPS): Waveform + draw-phase level meter bar.
                     waveformSequence += 1
                     _waveformState.value = WaveformState(
                         samples = snapshotWaveformArray(waveformScratch, waveformWriteCursor),
@@ -281,84 +302,105 @@ class AndroidAudioCaptureEngine(
                         isActive = true,
                         isClipping = metrics.isClipping
                     )
-                }
-
-                // 2) Level meter stream (10 FPS): pre-formatted dBFS label off main thread.
-                if (nowMs - lastLevelEmitMs >= config.levelMeterEmitIntervalMs) {
-                    lastLevelEmitMs = nowMs
                     _levelMeterState.value = LevelMeterState(
                         normalizedAmplitude = metrics.normalizedAmplitude,
-                        dbfs = metrics.dbfs,
-                        dbfsLabel = AudioTelemetryFormatting.formatDbFs(metrics.dbfs),
                         isClipping = metrics.isClipping,
                         isActive = true
                     )
+
+                    // Every 5th tick (2 FPS): Formatted numerical metrics (skip formatting unchanged).
+                    if (uiTickCount % config.statsTicksPerUpdate.toLong() == 0L) {
+                        val fps = lastFramesPerSecond
+                        val bufferSize = ringBuffer.sizeSamples()
+                        val bufferUtil = ringBuffer.utilizationFraction()
+
+                        val dbfsLabel = if (metrics.dbfs != prevDbfs) {
+                            prevDbfs = metrics.dbfs
+                            AudioTelemetryFormatting.formatDbFs(metrics.dbfs).also { prevDbfsLabel = it }
+                        } else {
+                            prevDbfsLabel
+                        }
+                        val pctLabel = AudioTelemetryFormatting.formatPercent(metrics.normalizedAmplitude)
+                        val levelPctLabel = if (pctLabel != prevLevelPctLabel) {
+                            pctLabel.also { prevLevelPctLabel = it }
+                        } else {
+                            prevLevelPctLabel
+                        }
+                        val rmsPeakLabel = AudioTelemetryFormatting.formatRmsPeak(metrics.rms, metrics.peak)
+                            .let { if (it != prevRmsPeakLabel) it.also { v -> prevRmsPeakLabel = v } else prevRmsPeakLabel }
+                        val peakHoldLabel = AudioTelemetryFormatting.formatDbFs(peakHoldDbfs)
+                            .let { if (it != prevPeakHoldLabel) it.also { v -> prevPeakHoldLabel = v } else prevPeakHoldLabel }
+                        val silenceLabel = AudioTelemetryFormatting.formatDurationMs(silenceDetector.silenceDurationMs)
+                            .let { if (it != prevSilenceLabel) it.also { v -> prevSilenceLabel = v } else prevSilenceLabel }
+                        val fpsLabel = AudioTelemetryFormatting.formatFps(fps)
+                            .let { if (it != prevFpsLabel) it.also { v -> prevFpsLabel = v } else prevFpsLabel }
+
+                        _statsState.value = AudioStatsState(
+                            dbfs = metrics.dbfs,
+                            dbfsLabel = dbfsLabel,
+                            levelPercentLabel = levelPctLabel,
+                            rms = metrics.rms,
+                            peak = metrics.peak,
+                            rmsPeakLabel = rmsPeakLabel,
+                            peakHoldDbfs = peakHoldDbfs,
+                            peakHoldLabel = peakHoldLabel,
+                            isClipping = metrics.isClipping,
+                            clippingCount = clippingCount,
+                            isCalibrating = silenceDetector.isCalibrating,
+                            isAudioActive = silenceDetector.isAudioActive,
+                            silenceDurationMs = silenceDetector.silenceDurationMs,
+                            silenceDurationLabel = silenceLabel,
+                            activeThresholdDbFs = silenceDetector.activityThresholdDbFs,
+                            framesProcessed = framesProcessed,
+                            framesPerSecond = fps,
+                            framesPerSecondLabel = fpsLabel,
+                            readErrors = readErrors,
+                            droppedSamples = droppedSamples,
+                            bufferUtilization = bufferUtil,
+                            bufferSamples = bufferSize,
+                            bufferCapacitySamples = ringBuffer.capacitySamples,
+                            stopLatencyMs = lastStopLatencyMs,
+                            stopLatencyLabel = AudioTelemetryFormatting.formatStopLatency(lastStopLatencyMs),
+                            isClientSilenced = source.isClientSilenced
+                        )
+
+                        _telemetry.value = AudioTelemetrySnapshot(
+                            rms = metrics.rms,
+                            peak = metrics.peak,
+                            normalizedAmplitude = metrics.normalizedAmplitude,
+                            dbfs = metrics.dbfs,
+                            peakHoldDbfs = peakHoldDbfs,
+                            isClipping = metrics.isClipping,
+                            clippingCount = clippingCount,
+                            isCalibrating = silenceDetector.isCalibrating,
+                            isAudioActive = silenceDetector.isAudioActive,
+                            silenceDurationMs = silenceDetector.silenceDurationMs,
+                            activeThresholdDbFs = silenceDetector.activityThresholdDbFs,
+                            recordingDurationMs = recordingDurationMs,
+                            framesProcessed = framesProcessed,
+                            framesPerSecond = fps,
+                            readErrors = readErrors,
+                            droppedSamples = droppedSamples,
+                            bufferUtilization = bufferUtil,
+                            bufferSamples = bufferSize,
+                            bufferCapacitySamples = ringBuffer.capacitySamples,
+                            isClientSilenced = source.isClientSilenced
+                        )
+                    }
+
+                    // Every 10th tick (1 FPS): integer duration seconds.
+                    if (uiTickCount % config.durationTicksPerUpdate.toLong() == 0L) {
+                        val currentDurationSec = recordingDurationMs / 1000L
+                        if (_durationSeconds.value != currentDurationSec) {
+                            _durationSeconds.value = currentDurationSec
+                        }
+                    }
                 }
 
-                // 3) Numerical stats stream (2 FPS): pre-formatted text labels off main thread.
-                if (nowMs - lastStatsEmitMs >= config.statsEmitIntervalMs) {
-                    lastStatsEmitMs = nowMs
-                    val elapsedSec = ((nowMs - sessionStartMs).coerceAtLeast(1L)) / 1000.0
-                    val fps = framesProcessed.toDouble() / elapsedSec
-                    val bufferSize = ringBuffer.sizeSamples()
-                    val bufferUtil = ringBuffer.utilizationFraction()
-
-                    _statsState.value = AudioStatsState(
-                        rms = metrics.rms,
-                        peak = metrics.peak,
-                        rmsPeakLabel = AudioTelemetryFormatting.formatRmsPeak(metrics.rms, metrics.peak),
-                        peakHoldDbfs = peakHoldDbfs,
-                        peakHoldLabel = AudioTelemetryFormatting.formatDbFs(peakHoldDbfs),
-                        isClipping = metrics.isClipping,
-                        clippingCount = clippingCount,
-                        isCalibrating = silenceDetector.isCalibrating,
-                        isAudioActive = silenceDetector.isAudioActive,
-                        silenceDurationMs = silenceDetector.silenceDurationMs,
-                        silenceDurationLabel = AudioTelemetryFormatting.formatDurationMs(
-                            silenceDetector.silenceDurationMs
-                        ),
-                        activeThresholdDbFs = silenceDetector.activityThresholdDbFs,
-                        framesProcessed = framesProcessed,
-                        framesPerSecond = fps,
-                        framesPerSecondLabel = AudioTelemetryFormatting.formatFps(fps),
-                        readErrors = readErrors,
-                        droppedSamples = droppedSamples,
-                        bufferUtilization = bufferUtil,
-                        bufferSamples = bufferSize,
-                        bufferCapacitySamples = ringBuffer.capacitySamples,
-                        stopLatencyMs = lastStopLatencyMs,
-                        stopLatencyLabel = AudioTelemetryFormatting.formatStopLatency(lastStopLatencyMs),
-                        isClientSilenced = source.isClientSilenced
-                    )
-
-                    _telemetry.value = AudioTelemetrySnapshot(
-                        rms = metrics.rms,
-                        peak = metrics.peak,
-                        normalizedAmplitude = metrics.normalizedAmplitude,
-                        dbfs = metrics.dbfs,
-                        peakHoldDbfs = peakHoldDbfs,
-                        isClipping = metrics.isClipping,
-                        clippingCount = clippingCount,
-                        isCalibrating = silenceDetector.isCalibrating,
-                        isAudioActive = silenceDetector.isAudioActive,
-                        silenceDurationMs = silenceDetector.silenceDurationMs,
-                        activeThresholdDbFs = silenceDetector.activityThresholdDbFs,
-                        recordingDurationMs = recordingDurationMs,
-                        framesProcessed = framesProcessed,
-                        framesPerSecond = fps,
-                        readErrors = readErrors,
-                        droppedSamples = droppedSamples,
-                        bufferUtilization = bufferUtil,
-                        bufferSamples = bufferSize,
-                        bufferCapacitySamples = ringBuffer.capacitySamples,
-                        isClientSilenced = source.isClientSilenced
-                    )
-                }
-
-                // 4) Duration stream (1 FPS): integer seconds only (distinctUntilChanged via StateFlow).
-                val currentDurationSec = recordingDurationMs / config.durationEmitIntervalMs
-                if (_durationSeconds.value != currentDurationSec) {
-                    _durationSeconds.value = currentDurationSec
+                // Non-sensitive numeric integrity log every 5s (works even when UI telemetry is frozen).
+                if (nowMs - lastLogMs >= INTEGRITY_LOG_INTERVAL_MS) {
+                    lastLogMs = nowMs
+                    logIntegritySummary(event = "tick")
                 }
             }
         } catch (_: CancellationException) {
@@ -437,11 +479,28 @@ class AndroidAudioCaptureEngine(
         _durationSeconds.value = 0L
         _statsState.value = emptyStats.copy(
             framesProcessed = savedFrames,
-            droppedSamples = savedDropped,
+            framesPerSecond = lastFramesPerSecond,
+            framesPerSecondLabel = AudioTelemetryFormatting.formatFps(lastFramesPerSecond),
+            readErrors = lastReadErrors,
+            droppedSamples = lastDroppedSamples,
             stopLatencyMs = latency,
             stopLatencyLabel = AudioTelemetryFormatting.formatStopLatency(latency)
         )
         _telemetry.value = emptyTelemetry()
+    }
+
+    private fun logIntegritySummary(event: String) {
+        try {
+            // Non-sensitive numeric counters only. Zero audio samples, text, or identifiers.
+            Log.i(
+                INTEGRITY_LOG_TAG,
+                "event=$event frames=$lastFramesProcessed fps=${AudioTelemetryFormatting.formatFps(lastFramesPerSecond)} " +
+                    "readErrors=$lastReadErrors droppedSamples=$lastDroppedSamples " +
+                    "buf=${ringBuffer.sizeSamples()}/${ringBuffer.capacitySamples} stopLatencyMs=${lastStopLatencyMs ?: -1}"
+            )
+        } catch (_: Throwable) {
+            // Ignore stubbed android.util.Log during JVM unit tests.
+        }
     }
 
     private fun emptyTelemetry(): AudioTelemetrySnapshot = AudioTelemetrySnapshot(
@@ -451,6 +510,8 @@ class AndroidAudioCaptureEngine(
 
     companion object {
         private const val MAX_CONSECUTIVE_READ_ERRORS = 5
+        private const val INTEGRITY_LOG_INTERVAL_MS = 5_000L
+        private const val INTEGRITY_LOG_TAG = "NovaAudioMetrics"
 
         fun createAndroidEngine(
             context: Context,

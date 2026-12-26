@@ -11,16 +11,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.nova.assistant.ui.theme.NovaPalette
 import kotlin.math.roundToInt
 
 /**
- * Draw-phase progress meter: avoids layout/measure invalidation on value updates
- * and caches gradient brushes inside [drawWithCache].
+ * Draw-phase progress meter: avoids layout/measure invalidation on value updates.
  */
 @Composable
 fun UsageMeter(
@@ -40,8 +38,9 @@ fun UsageMeter(
 }
 
 /**
- * Deferred draw-phase meter bar for high-frequency audio levels (10 FPS).
- * Bar updates occur purely in the draw phase without triggering layout passes.
+ * Hardware-isolated draw-phase meter bar for synchronized 10 FPS audio levels.
+ * Uses flat solid [drawRect] inside a dedicated [graphicsLayer] (no layout pass,
+ * no gradient shader, no parent card invalidation).
  */
 @Composable
 fun DeferredLevelMeterBar(
@@ -53,26 +52,16 @@ fun DeferredLevelMeterBar(
         modifier = modifier
             .fillMaxWidth()
             .height(8.dp)
+            .graphicsLayer { }
             .drawWithCache {
-                val radius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                val normalBrush = Brush.horizontalGradient(
-                    colors = listOf(NovaPalette.ElectricBlue, NovaPalette.Cyan)
-                )
-                val warnBrush = Brush.horizontalGradient(
-                    colors = listOf(NovaPalette.StatusWarn, NovaPalette.StatusAlert)
-                )
                 onDrawBehind {
-                    drawRoundRect(
-                        color = NovaPalette.SurfaceElevated,
-                        cornerRadius = radius
-                    )
+                    drawRect(color = NovaPalette.SurfaceElevated)
                     val fraction = fractionProvider().coerceIn(0f, 1f)
                     if (fraction > 0f) {
                         val barWidth = (size.width * fraction).coerceAtLeast(size.height)
-                        drawRoundRect(
-                            brush = if (isWarningProvider()) warnBrush else normalBrush,
-                            size = Size(barWidth.coerceAtMost(size.width), size.height),
-                            cornerRadius = radius
+                        drawRect(
+                            color = if (isWarningProvider()) NovaPalette.StatusAlert else NovaPalette.Cyan,
+                            size = Size(barWidth.coerceAtMost(size.width), size.height)
                         )
                     }
                 }

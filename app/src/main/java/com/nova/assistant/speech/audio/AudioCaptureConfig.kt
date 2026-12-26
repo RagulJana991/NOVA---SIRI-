@@ -4,7 +4,11 @@ package com.nova.assistant.speech.audio
  * Immutable configuration for foreground PCM audio capture and analysis.
  *
  * Audio processing stays at full 50 frames/sec (16 kHz / 20 ms / 320 samples / 5 s buffer).
- * UI telemetry streams are throttled independently to keep main-thread and RenderThread load low.
+ * All UI visualization streams are driven by a single synchronized [uiTickIntervalMs]
+ * scheduler so Choreographer wakes once per tick instead of on overlapping timers:
+ * - Waveform & Level Meter bar: 10 FPS (every 1 tick, 100 ms)
+ * - Numerical stats & formatted dBFS/RMS/Peak text: 2 FPS (every 5 ticks, 500 ms)
+ * - Recording duration: 1 FPS (every 10 ticks, 1000 ms)
  */
 data class AudioCaptureConfig(
     val sampleRateHz: Int = 16_000,
@@ -13,10 +17,9 @@ data class AudioCaptureConfig(
     val frameDurationMs: Int = 20,
     val ringBufferDurationSeconds: Int = 5,
     val waveformBarCount: Int = 64,
-    val waveformEmitIntervalMs: Long = 66L,    // ~15 FPS
-    val levelMeterEmitIntervalMs: Long = 100L,  // 10 FPS
-    val statsEmitIntervalMs: Long = 500L,       // 2 FPS
-    val durationEmitIntervalMs: Long = 1000L,   // 1 FPS
+    val uiTickIntervalMs: Long = 100L,         // Shared 10 FPS base tick
+    val statsTicksPerUpdate: Int = 5,           // 2 FPS (5 x 100 ms)
+    val durationTicksPerUpdate: Int = 10,       // 1 FPS (10 x 100 ms)
     val calibrationDurationMs: Long = 500L,
     val defaultNoiseFloorDbFs: Double = -55.0,
     val minActivityThresholdDbFs: Double = -48.0,
@@ -31,10 +34,9 @@ data class AudioCaptureConfig(
         require(frameDurationMs > 0) { "frameDurationMs must be positive" }
         require(ringBufferDurationSeconds > 0) { "ringBufferDurationSeconds must be positive" }
         require(waveformBarCount > 0) { "waveformBarCount must be positive" }
-        require(waveformEmitIntervalMs > 0L) { "waveformEmitIntervalMs must be positive" }
-        require(levelMeterEmitIntervalMs > 0L) { "levelMeterEmitIntervalMs must be positive" }
-        require(statsEmitIntervalMs > 0L) { "statsEmitIntervalMs must be positive" }
-        require(durationEmitIntervalMs > 0L) { "durationEmitIntervalMs must be positive" }
+        require(uiTickIntervalMs > 0L) { "uiTickIntervalMs must be positive" }
+        require(statsTicksPerUpdate > 0) { "statsTicksPerUpdate must be positive" }
+        require(durationTicksPerUpdate > 0) { "durationTicksPerUpdate must be positive" }
     }
 
     val samplesPerFrame: Int = (sampleRateHz * frameDurationMs) / 1000

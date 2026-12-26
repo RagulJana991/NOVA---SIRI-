@@ -238,7 +238,7 @@ class AudioCaptureViewModelTest {
         val frames = List(50) { idx -> ShortArray(320) { (1_000 + idx * 100).toShort() } }
         val config = AudioCaptureConfig()
         var lastWaveformSeq = 0L
-        var lastLevelDbfs = Double.NaN
+        var lastLevelAmp = Float.NaN
         var lastStatsFrames = 0L
         var lastDurationSec = 0L
         var waveformEmissions = 0
@@ -264,8 +264,8 @@ class AudioCaptureViewModelTest {
                         assertEquals(config.waveformBarCount, wf.samples.size)
                     }
                     val lvl = engine.levelMeterState.value
-                    if (lvl.isActive && lvl.dbfs != lastLevelDbfs) {
-                        lastLevelDbfs = lvl.dbfs
+                    if (lvl.isActive && lvl.normalizedAmplitude != lastLevelAmp) {
+                        lastLevelAmp = lvl.normalizedAmplitude
                         levelEmissions += 1
                     }
                     val st = engine.statsState.value
@@ -303,13 +303,13 @@ class AudioCaptureViewModelTest {
 
         // Full 50 audio frames processed (no audio throttling).
         assertEquals(50L, engine.statsState.value.framesProcessed)
-        // Waveform throttled to ~15 FPS (every 66 ms -> at 80 ms steps -> ~12 updates/s, far below 50 fps).
-        assertTrue("Expected waveform emissions 11..16, got $waveformEmissions", waveformEmissions in 11..16)
-        // Level meter throttled to 10 FPS (every 100 ms -> 9..11 updates/s).
+        // Shared 10 FPS visualization tick -> waveform & level meter both synchronized (~9-11 updates/s).
+        assertTrue("Expected waveform emissions 8..11, got $waveformEmissions", waveformEmissions in 8..11)
         assertTrue("Expected level emissions 8..11, got $levelEmissions", levelEmissions in 8..11)
-        // Stats throttled to 2 FPS (every 500 ms -> 2 updates/s).
+        assertEquals("Waveform and level meter must share tick count", waveformEmissions, levelEmissions)
+        // Stats throttled to 2 FPS (every 5th tick -> 2 updates/s).
         assertTrue("Expected stats emissions 1..3, got $statsEmissions", statsEmissions in 1..3)
-        // Duration updated once at 1 second.
+        // Duration updated once at 1 second (10th tick).
         assertEquals(1, durationEmissions)
     }
 

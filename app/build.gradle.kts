@@ -13,8 +13,8 @@ android {
         applicationId = "com.nova.assistant"
         minSdk = 28
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.5.0-phase1d2"
+        versionCode = 7
+        versionName = "0.6.0-phase1d3"
 
         ndk {
             // Initial target for physical pilot device (vivo V2538)

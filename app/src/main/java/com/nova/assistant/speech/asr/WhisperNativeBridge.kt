@@ -22,6 +22,14 @@ interface WhisperNativeGateway {
     fun getModelType(): String
     fun getModelVocabSize(): Int
     fun getModelAudioCtx(): Int
+    fun transcribe(pcmSamples: FloatArray, sampleCount: Int, languageCode: String): Int
+    fun getLastTranscriptText(): String
+    fun getLastDetectedLanguage(): String
+    fun getLastSegmentCount(): Int
+    fun getLastMaxNoSpeechProb(): Float
+    fun getInferenceProgress(): Int
+    fun getLastInferenceDurationMs(): Long
+    fun clearLastTranscript()
     fun requestCancel()
     fun getLastError(): String
     fun release()
@@ -121,6 +129,33 @@ object WhisperNativeBridge : WhisperNativeGateway {
     override fun getModelAudioCtx(): Int =
         if (libraryLoaded) nativeGetModelAudioCtx() else 0
 
+    override fun transcribe(pcmSamples: FloatArray, sampleCount: Int, languageCode: String): Int {
+        if (!libraryLoaded) return TRANSCRIBE_NOT_READY
+        return nativeTranscribe(pcmSamples, sampleCount, languageCode)
+    }
+
+    override fun getLastTranscriptText(): String =
+        if (libraryLoaded) nativeGetLastTranscriptText() else ""
+
+    override fun getLastDetectedLanguage(): String =
+        if (libraryLoaded) nativeGetLastDetectedLanguage() else ""
+
+    override fun getLastSegmentCount(): Int =
+        if (libraryLoaded) nativeGetLastSegmentCount() else 0
+
+    override fun getLastMaxNoSpeechProb(): Float =
+        if (libraryLoaded) nativeGetLastMaxNoSpeechProb() else 0f
+
+    override fun getInferenceProgress(): Int =
+        if (libraryLoaded) nativeGetInferenceProgress() else -1
+
+    override fun getLastInferenceDurationMs(): Long =
+        if (libraryLoaded) nativeGetLastInferenceDurationMs() else 0L
+
+    override fun clearLastTranscript() {
+        if (libraryLoaded) nativeClearLastTranscript()
+    }
+
     override fun requestCancel() {
         if (libraryLoaded) nativeRequestCancel()
     }
@@ -154,6 +189,14 @@ object WhisperNativeBridge : WhisperNativeGateway {
     private external fun nativeGetModelType(): String
     private external fun nativeGetModelVocabSize(): Int
     private external fun nativeGetModelAudioCtx(): Int
+    private external fun nativeTranscribe(pcmSamples: FloatArray, sampleCount: Int, languageCode: String): Int
+    private external fun nativeGetLastTranscriptText(): String
+    private external fun nativeGetLastDetectedLanguage(): String
+    private external fun nativeGetLastSegmentCount(): Int
+    private external fun nativeGetLastMaxNoSpeechProb(): Float
+    private external fun nativeGetInferenceProgress(): Int
+    private external fun nativeGetLastInferenceDurationMs(): Long
+    private external fun nativeClearLastTranscript()
     private external fun nativeRequestCancel()
     private external fun nativeGetLastError(): String
     private external fun nativeRelease()
@@ -167,4 +210,12 @@ object WhisperNativeBridge : WhisperNativeGateway {
     const val STATUS_CANCELLED = 6
     const val STATUS_ERROR = 7
     const val STATUS_RELEASED = 8
+
+    const val TRANSCRIBE_SUCCESS = 0
+    const val TRANSCRIBE_NO_SPEECH = 1
+    const val TRANSCRIBE_CANCELLED = 2
+    const val TRANSCRIBE_ERROR = 3
+    const val TRANSCRIBE_NOT_READY = 4
+    const val TRANSCRIBE_BUSY = 5
+    const val TRANSCRIBE_INVALID_INPUT = 6
 }

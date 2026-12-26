@@ -37,6 +37,13 @@ interface AudioCaptureEngine : MicrophoneInput {
      * Immediately zeroes retained in-memory audio buffers and resets UI telemetry.
      */
     fun clearBuffer()
+
+    /**
+     * Optional single-owner frame consumer for utterance recording (e.g. Phase 1D.3 Whisper STT).
+     * Avoids opening a second [android.media.AudioRecord] instance.
+     * Returning false signals that the utterance buffer reached its limit.
+     */
+    fun setUtteranceFrameConsumer(consumer: ((samples: ShortArray, count: Int) -> Boolean)?) = Unit
 }
 
 /**

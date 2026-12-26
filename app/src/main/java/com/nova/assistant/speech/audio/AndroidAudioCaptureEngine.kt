@@ -76,6 +76,13 @@ class AndroidAudioCaptureEngine(
     @Volatile
     private var lastFramesPerSecond: Double = 0.0
 
+    @Volatile
+    private var utteranceFrameConsumer: ((samples: ShortArray, count: Int) -> Boolean)? = null
+
+    override fun setUtteranceFrameConsumer(consumer: ((samples: ShortArray, count: Int) -> Boolean)?) {
+        utteranceFrameConsumer = consumer
+    }
+
     private val _status = MutableStateFlow(CaptureStatus.IDLE)
     override val status: StateFlow<CaptureStatus> = _status.asStateFlow()
 
@@ -271,6 +278,16 @@ class AndroidAudioCaptureEngine(
 
                 consecutiveErrors = 0
                 ringBuffer.write(frameSamples, readCount)
+                val consumer = utteranceFrameConsumer
+                if (consumer != null) {
+                    val accepted = consumer(frameSamples, readCount)
+                    if (!accepted) {
+                        // Utterance limit reached; stop capture cleanly without overwriting start.
+                        terminalStatus = CaptureStatus.STOPPED
+                        terminalError = AudioSourceError.NONE
+                        break
+                    }
+                }
                 val metrics = AudioLevelCalculator.analyze(frameSamples, readCount)
                 val frameDurationMs = (readCount * 1000) / config.sampleRateHz
                 silenceDetector.processFrame(metrics.dbfs, frameDurationMs)

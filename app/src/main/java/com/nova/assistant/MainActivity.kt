@@ -38,6 +38,7 @@ import com.nova.assistant.models.FileModelStorage
 import com.nova.assistant.models.ModelImporter
 import com.nova.assistant.models.ModelManagementViewModel
 import com.nova.assistant.speech.asr.AndroidWhisperDiagnosticsProvider
+import com.nova.assistant.speech.asr.SpeechRecognitionViewModel
 import com.nova.assistant.speech.asr.WhisperDiagnosticsViewModel
 import com.nova.assistant.speech.asr.WhisperNativeBridge
 import com.nova.assistant.speech.audio.AndroidAudioCaptureEngine
@@ -73,10 +74,13 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    // Single shared AudioCaptureEngine owner (prevents opening a second AudioRecord).
+    private val sharedAudioEngine: AndroidAudioCaptureEngine by lazy {
+        AndroidAudioCaptureEngine.createAndroidEngine(applicationContext)
+    }
+
     private val audioCaptureViewModel: AudioCaptureViewModel by viewModels {
-        AudioCaptureViewModel.Factory(
-            engine = AndroidAudioCaptureEngine.createAndroidEngine(applicationContext)
-        )
+        AudioCaptureViewModel.Factory(engine = sharedAudioEngine)
     }
 
     private val speechOutputViewModel: SpeechOutputViewModel by viewModels {
@@ -108,6 +112,14 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private val speechRecognitionViewModel: SpeechRecognitionViewModel by viewModels {
+        SpeechRecognitionViewModel.Factory(
+            audioEngine = sharedAudioEngine,
+            audioCoordinator = audioCoordinator,
+            nativeBridge = WhisperNativeBridge
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -127,11 +139,18 @@ class MainActivity : ComponentActivity() {
                         this@MainActivity,
                         Manifest.permission.RECORD_AUDIO
                     )
-                    if (isGranted && audioCoordinator.tryAcquireForListening()) {
-                        audioCaptureViewModel.onPermissionResult(
-                            granted = true,
-                            shouldShowRationale = shouldShowRationale
-                        )
+                    if (isGranted) {
+                        if (currentRoute == NovaRoute.AUDIO_DIAGNOSTICS && audioCoordinator.tryAcquireForListening()) {
+                            audioCaptureViewModel.onPermissionResult(
+                                granted = true,
+                                shouldShowRationale = shouldShowRationale
+                            )
+                        } else {
+                            audioCaptureViewModel.syncPermissionState(
+                                isGranted = true,
+                                shouldShowRationale = shouldShowRationale
+                            )
+                        }
                     } else {
                         audioCaptureViewModel.onPermissionResult(
                             granted = false,
@@ -147,6 +166,7 @@ class MainActivity : ComponentActivity() {
                         when (event) {
                             Lifecycle.Event.ON_PAUSE,
                             Lifecycle.Event.ON_STOP -> {
+                                speechRecognitionViewModel.onLockOrBackground()
                                 audioCaptureViewModel.onAppBackgrounded()
                                 audioCoordinator.releaseListening("Mic stopped on background")
                                 speechOutputViewModel.onAppBackgroundedOrLocked()
@@ -155,6 +175,7 @@ class MainActivity : ComponentActivity() {
                                 diagnosticsViewModel.refreshDiagnostics()
                                 syncAudioPermissionState()
                                 if (isDeviceLocked()) {
+                                    speechRecognitionViewModel.onLockOrBackground()
                                     audioCaptureViewModel.onDeviceLocked()
                                     audioCoordinator.releaseListening("Mic stopped on lock")
                                     speechOutputViewModel.onAppBackgroundedOrLocked()
@@ -168,6 +189,7 @@ class MainActivity : ComponentActivity() {
                     val screenOffReceiver = object : BroadcastReceiver() {
                         override fun onReceive(context: Context?, intent: Intent?) {
                             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                                speechRecognitionViewModel.onLockOrBackground()
                                 audioCaptureViewModel.onDeviceLocked()
                                 audioCoordinator.releaseListening("Mic stopped on screen off")
                                 speechOutputViewModel.onAppBackgroundedOrLocked()
@@ -303,6 +325,7 @@ class MainActivity : ComponentActivity() {
                     NovaRoute.ASR_DIAGNOSTICS -> {
                         val asrState by whisperDiagnosticsViewModel.uiState.collectAsStateWithLifecycle()
                         val modelState by modelManagementViewModel.uiState.collectAsStateWithLifecycle()
+                        val sessionState by speechRecognitionViewModel.uiState.collectAsStateWithLifecycle()
 
                         val modelPickerLauncher = rememberLauncherForActivityResult(
                             contract = ActivityResultContracts.OpenDocument()
@@ -317,6 +340,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         val handleBack = {
+                            speechRecognitionViewModel.onLockOrBackground()
                             diagnosticsViewModel.refreshDiagnostics()
                             currentRoute = NovaRoute.DIAGNOSTICS
                         }
@@ -326,6 +350,8 @@ class MainActivity : ComponentActivity() {
                         SpeechRecognitionDiagnosticsScreen(
                             uiState = asrState,
                             modelState = modelState,
+                            sessionState = sessionState,
+                            waveformStateFlow = speechRecognitionViewModel.waveformState,
                             onBackClick = handleBack,
                             onInitializeClick = {
                                 whisperDiagnosticsViewModel.initializeNative()
@@ -336,6 +362,7 @@ class MainActivity : ComponentActivity() {
                                 modelManagementViewModel.refreshDiagnostics()
                             },
                             onReleaseClick = {
+                                speechRecognitionViewModel.onLockOrBackground()
                                 whisperDiagnosticsViewModel.releaseNative()
                                 modelManagementViewModel.refreshDiagnostics()
                             },
@@ -345,11 +372,38 @@ class MainActivity : ComponentActivity() {
                             onCancelImportClick = modelManagementViewModel::cancelActiveImport,
                             onVerifyModelClick = modelManagementViewModel::verifyInstalledModel,
                             onLoadModelClick = modelManagementViewModel::loadModel,
-                            onUnloadModelClick = modelManagementViewModel::unloadModel,
-                            onRunModelCyclesClick = { modelManagementViewModel.runLoadUnloadCycles(5) },
+                            onUnloadModelClick = {
+                                if (!sessionState.isTranscribing) {
+                                    modelManagementViewModel.unloadModel()
+                                }
+                            },
+                            onRunModelCyclesClick = {
+                                if (!sessionState.isTranscribing && !sessionState.isListening) {
+                                    modelManagementViewModel.runLoadUnloadCycles(5)
+                                }
+                            },
                             onRequestRemoveModelClick = modelManagementViewModel::requestRemoveConfirmation,
                             onConfirmRemoveModelClick = modelManagementViewModel::confirmRemoveInstalledModel,
-                            onDismissRemoveModelClick = modelManagementViewModel::dismissRemoveConfirmation
+                            onDismissRemoveModelClick = modelManagementViewModel::dismissRemoveConfirmation,
+                            onLanguageSelected = speechRecognitionViewModel::selectLanguage,
+                            onStartListeningClick = {
+                                if (hasRecordAudioPermission()) {
+                                    speechRecognitionViewModel.startListening(
+                                        hasMicPermission = true,
+                                        isModelReady = modelState.isLoadedInMemory,
+                                        modelLoadDurationMs = modelState.modelLoadDurationMs
+                                    )
+                                } else {
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            onStopAndTranscribeClick = {
+                                speechRecognitionViewModel.stopAndTranscribe()
+                            },
+                            onCancelTranscriptionClick = {
+                                speechRecognitionViewModel.cancel()
+                            },
+                            onClearTranscriptClick = speechRecognitionViewModel::clearTranscript
                         )
                     }
                 }

@@ -34,12 +34,18 @@ import com.nova.assistant.speech.asr.WhisperDiagnosticsUiState
 import com.nova.assistant.speech.asr.WhisperEngineState
 import com.nova.assistant.speech.asr.WhisperMemorySnapshot
 import com.nova.assistant.models.ModelManagementUiState
+import com.nova.assistant.speech.asr.RecognitionLanguage
+import com.nova.assistant.speech.asr.SpeechRecognitionSessionUiState
+import com.nova.assistant.speech.audio.WaveformState
 import com.nova.assistant.ui.components.BadgeTone
 import com.nova.assistant.ui.components.DiagnosticBadge
 import com.nova.assistant.ui.components.DiagnosticBadgeRow
 import com.nova.assistant.ui.components.DiagnosticRow
 import com.nova.assistant.ui.components.DiagnosticSectionCard
 import com.nova.assistant.ui.components.ModelManagementSectionCard
+import com.nova.assistant.ui.components.SpeechRecognitionSessionCard
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import com.nova.assistant.ui.theme.NovaPalette
 import java.util.Locale
 
@@ -60,7 +66,14 @@ fun SpeechRecognitionDiagnosticsScreen(
     onRunModelCyclesClick: () -> Unit = {},
     onRequestRemoveModelClick: () -> Unit = {},
     onConfirmRemoveModelClick: () -> Unit = {},
-    onDismissRemoveModelClick: () -> Unit = {}
+    onDismissRemoveModelClick: () -> Unit = {},
+    sessionState: SpeechRecognitionSessionUiState = SpeechRecognitionSessionUiState(),
+    waveformStateFlow: StateFlow<WaveformState> = MutableStateFlow(WaveformState.empty(64)),
+    onLanguageSelected: (RecognitionLanguage) -> Unit = {},
+    onStartListeningClick: () -> Unit = {},
+    onStopAndTranscribeClick: () -> Unit = {},
+    onCancelTranscriptionClick: () -> Unit = {},
+    onClearTranscriptClick: () -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -206,6 +219,19 @@ fun SpeechRecognitionDiagnosticsScreen(
                         )
                     }
                 }
+            }
+
+            item(key = "stt_session") {
+                SpeechRecognitionSessionCard(
+                    sessionState = sessionState,
+                    modelState = modelState,
+                    waveformStateFlow = waveformStateFlow,
+                    onLanguageSelected = onLanguageSelected,
+                    onStartListeningClick = onStartListeningClick,
+                    onStopAndTranscribeClick = onStopAndTranscribeClick,
+                    onCancelClick = onCancelTranscriptionClick,
+                    onClearTranscriptClick = onClearTranscriptClick
+                )
             }
 
             item(key = "model_management") {

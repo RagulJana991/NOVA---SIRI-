@@ -214,6 +214,108 @@ Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetModelAudioCtx(
     return static_cast<jint>(g_engine->snapshot().modelAudioCtx);
 }
 
+JNIEXPORT jint JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeTranscribe(
+        JNIEnv* env,
+        jobject /*thiz*/,
+        jfloatArray pcmSamples,
+        jint sampleCount,
+        jstring languageCode) {
+    std::shared_ptr<nova::whisper::WhisperEngine> engine;
+    std::string lang;
+    {
+        std::lock_guard<std::mutex> lock(g_engine_mutex);
+        if (!g_engine || pcmSamples == nullptr) {
+            return static_cast<jint>(nova::whisper::TranscribeResultCode::NotReady);
+        }
+        if (languageCode != nullptr) {
+            const char* chars = env->GetStringUTFChars(languageCode, nullptr);
+            if (chars != nullptr) {
+                lang.assign(chars);
+                env->ReleaseStringUTFChars(languageCode, chars);
+            }
+        }
+        engine = g_engine;
+    }
+
+    const jsize arrLen = env->GetArrayLength(pcmSamples);
+    if (sampleCount <= 0 || sampleCount > arrLen) {
+        return static_cast<jint>(nova::whisper::TranscribeResultCode::InvalidInput);
+    }
+    jfloat* data = env->GetFloatArrayElements(pcmSamples, nullptr);
+    if (data == nullptr) {
+        return static_cast<jint>(nova::whisper::TranscribeResultCode::Error);
+    }
+
+    const auto result = engine->transcribe(data, static_cast<int32_t>(sampleCount), lang);
+    env->ReleaseFloatArrayElements(pcmSamples, data, JNI_ABORT);
+    return static_cast<jint>(result);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastTranscriptText(
+        JNIEnv* env,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!g_engine) return toJString(env, "");
+    return toJString(env, g_engine->lastTranscript().text);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastDetectedLanguage(
+        JNIEnv* env,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!g_engine) return toJString(env, "");
+    return toJString(env, g_engine->lastTranscript().detectedLanguage);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastSegmentCount(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!g_engine) return 0;
+    return static_cast<jint>(g_engine->lastTranscript().segmentCount);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastMaxNoSpeechProb(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!g_engine) return 0.0f;
+    return g_engine->lastTranscript().maxNoSpeechProb;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetInferenceProgress(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!g_engine) return -1;
+    return static_cast<jint>(g_engine->getInferenceProgress());
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastInferenceDurationMs(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!g_engine) return 0;
+    return static_cast<jlong>(g_engine->lastTranscript().inferenceDurationMs);
+}
+
+JNIEXPORT void JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeClearLastTranscript(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (g_engine) {
+        g_engine->clearLastTranscript();
+    }
+}
+
 JNIEXPORT void JNICALL
 Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeRequestCancel(
         JNIEnv* /*env*/,

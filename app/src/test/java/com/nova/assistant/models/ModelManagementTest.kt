@@ -119,6 +119,15 @@ class ModelManagementTest {
         override fun getModelType(): String = if (modelLoaded) "base" else "Not loaded"
         override fun getModelVocabSize(): Int = if (modelLoaded) 51865 else 0
         override fun getModelAudioCtx(): Int = if (modelLoaded) 1500 else 0
+        override fun transcribe(pcmSamples: FloatArray, sampleCount: Int, languageCode: String): Int =
+            WhisperNativeBridge.TRANSCRIBE_NOT_READY
+        override fun getLastTranscriptText(): String = ""
+        override fun getLastDetectedLanguage(): String = ""
+        override fun getLastSegmentCount(): Int = 0
+        override fun getLastMaxNoSpeechProb(): Float = 0f
+        override fun getInferenceProgress(): Int = -1
+        override fun getLastInferenceDurationMs(): Long = 0L
+        override fun clearLastTranscript() = Unit
         override fun requestCancel() = Unit
         override fun getLastError(): String = lastErr
         override fun release() {

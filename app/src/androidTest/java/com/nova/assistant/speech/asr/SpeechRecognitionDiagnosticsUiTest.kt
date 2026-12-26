@@ -68,6 +68,19 @@ class SpeechRecognitionDiagnosticsUiTest {
         composeTestRule.onNodeWithText("v1.9.6 (96ec4d9)").assertIsDisplayed()
 
         composeTestRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("OFFLINE SPEECH-TO-TEXT"))
+        composeTestRule.onNodeWithText("OFFLINE SPEECH-TO-TEXT").assertIsDisplayed()
+
+        composeTestRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Start Listening"))
+        composeTestRule.onNodeWithText("Start Listening").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Stop & Transcribe").assertIsDisplayed()
+
+        composeTestRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Clear Transcript"))
+        composeTestRule.onNodeWithText("Clear Transcript").assertIsDisplayed()
+
+        composeTestRule.onNode(hasScrollAction())
             .performScrollToNode(hasText("OFFLINE MODEL MANAGEMENT"))
         composeTestRule.onNodeWithText("OFFLINE MODEL MANAGEMENT").assertIsDisplayed()
         assertTrue(

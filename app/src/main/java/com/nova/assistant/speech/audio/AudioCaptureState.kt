@@ -1,6 +1,8 @@
 package com.nova.assistant.speech.audio
 
+import androidx.compose.runtime.Immutable
 import com.nova.assistant.core.AppRuntimeMode
+import java.util.Locale
 
 enum class CaptureStatus(val label: String) {
     IDLE("Idle"),
@@ -48,44 +50,26 @@ enum class AudioSourceError(val label: String?) {
 }
 
 /**
- * Immutable telemetry snapshot emitted from the capture engine at ~20-30 FPS.
- * Contains only aggregated digital levels and normalized waveform display points.
+ * Debug-only telemetry isolation modes for controlled A/B/C/D CPU measurements.
+ * Does NOT alter real audio capture or processing.
  */
-data class AudioTelemetrySnapshot(
-    val waveform: List<Float> = List(64) { 0f },
-    val rms: Double = 0.0,
-    val peak: Double = 0.0,
-    val normalizedAmplitude: Float = 0f,
-    val dbfs: Double = AudioFrameMetrics.SILENCE_FLOOR_DBFS,
-    val peakHoldDbfs: Double = AudioFrameMetrics.SILENCE_FLOOR_DBFS,
-    val isClipping: Boolean = false,
-    val clippingCount: Long = 0L,
-    val isCalibrating: Boolean = false,
-    val isAudioActive: Boolean = false,
-    val silenceDurationMs: Long = 0L,
-    val activeThresholdDbFs: Double = -47.0,
-    val recordingDurationMs: Long = 0L,
-    val framesProcessed: Long = 0L,
-    val readErrors: Long = 0L,
-    val bufferUtilization: Float = 0f,
-    val bufferSamples: Int = 0,
-    val bufferCapacitySamples: Int = 80_000,
-    val isClientSilenced: Boolean = false
-)
+enum class TelemetryDisplayMode(val label: String, val shortCode: String) {
+    FULL("A: Full live UI", "A"),
+    NO_WAVEFORM("B: Waveform disabled", "B"),
+    NO_METRICS("C: Metrics frozen", "C"),
+    FROZEN_ALL("D: All telemetry frozen", "D")
+}
 
 /**
- * Immutable presentation state consumed by the Audio Diagnostics Compose screen.
+ * Low-frequency control, permission, and status state (emitted on change only).
  */
-data class AudioDiagnosticsUiState(
+@Immutable
+data class AudioControlState(
     val runtimeMode: AppRuntimeMode = AppRuntimeMode.SIMULATION,
     val permissionStatus: MicrophonePermissionStatus = MicrophonePermissionStatus.NOT_REQUESTED,
     val captureStatus: CaptureStatus = CaptureStatus.IDLE,
     val globalMicDisabled: Boolean = false,
     val config: AudioCaptureConfig = AudioCaptureConfig(),
-    val telemetry: AudioTelemetrySnapshot = AudioTelemetrySnapshot(
-        waveform = List(AudioCaptureConfig().waveformBarCount) { 0f },
-        bufferCapacitySamples = AudioCaptureConfig().ringBufferCapacitySamples
-    ),
     val lastError: AudioSourceError = AudioSourceError.NONE,
     val statusDetail: String = "Ready for foreground microphone test.",
     val isPermissionSettingsPromptVisible: Boolean = false,
@@ -104,4 +88,139 @@ data class AudioDiagnosticsUiState(
             captureStatus != CaptureStatus.INITIALIZING &&
             captureStatus != CaptureStatus.LISTENING &&
             captureStatus != CaptureStatus.REQUESTING_PERMISSION
+}
+
+/**
+ * High-frequency bounded waveform snapshot (15 FPS target).
+ * Holds an immutable-after-publish [FloatArray] snapshot (never exposed mutably).
+ * Zero Float boxing compared to List<Float>.
+ */
+@Immutable
+class WaveformState(
+    val samples: FloatArray,
+    val sequence: Long = 0L,
+    val isActive: Boolean = false,
+    val isClipping: Boolean = false
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is WaveformState) return false
+        return sequence == other.sequence &&
+            isActive == other.isActive &&
+            isClipping == other.isClipping
+    }
+
+    override fun hashCode(): Int {
+        var result = sequence.hashCode()
+        result = 31 * result + isActive.hashCode()
+        result = 31 * result + isClipping.hashCode()
+        return result
+    }
+
+    companion object {
+        fun empty(barCount: Int = 64): WaveformState =
+            WaveformState(samples = FloatArray(barCount), sequence = 0L, isActive = false, isClipping = false)
+    }
+}
+
+/**
+ * Medium-frequency audio level meter state (10 FPS target).
+ * Pre-formatted label avoids repeated String.format calls on the main thread.
+ */
+@Immutable
+data class LevelMeterState(
+    val normalizedAmplitude: Float = 0f,
+    val dbfs: Double = AudioFrameMetrics.SILENCE_FLOOR_DBFS,
+    val dbfsLabel: String = "-∞ dBFS",
+    val isClipping: Boolean = false,
+    val isActive: Boolean = false
+)
+
+/**
+ * Low-frequency numerical audio statistics state (2 FPS target).
+ * Pre-formatted labels are produced off the main thread.
+ */
+@Immutable
+data class AudioStatsState(
+    val rms: Double = 0.0,
+    val peak: Double = 0.0,
+    val rmsPeakLabel: String = "0.0000 / 0.0000",
+    val peakHoldDbfs: Double = AudioFrameMetrics.SILENCE_FLOOR_DBFS,
+    val peakHoldLabel: String = "-∞ dBFS",
+    val isClipping: Boolean = false,
+    val clippingCount: Long = 0L,
+    val isCalibrating: Boolean = false,
+    val isAudioActive: Boolean = false,
+    val silenceDurationMs: Long = 0L,
+    val silenceDurationLabel: String = "00:00.0",
+    val activeThresholdDbFs: Double = -47.0,
+    val framesProcessed: Long = 0L,
+    val framesPerSecond: Double = 0.0,
+    val framesPerSecondLabel: String = "0.0 fps",
+    val readErrors: Long = 0L,
+    val droppedSamples: Long = 0L,
+    val bufferUtilization: Float = 0f,
+    val bufferSamples: Int = 0,
+    val bufferCapacitySamples: Int = 80_000,
+    val stopLatencyMs: Long? = null,
+    val stopLatencyLabel: String = "Unavailable",
+    val isClientSilenced: Boolean = false
+)
+
+/**
+ * Aggregated telemetry snapshot kept at low frequency (2 FPS) for diagnostics/tests.
+ */
+@Immutable
+data class AudioTelemetrySnapshot(
+    val rms: Double = 0.0,
+    val peak: Double = 0.0,
+    val normalizedAmplitude: Float = 0f,
+    val dbfs: Double = AudioFrameMetrics.SILENCE_FLOOR_DBFS,
+    val peakHoldDbfs: Double = AudioFrameMetrics.SILENCE_FLOOR_DBFS,
+    val isClipping: Boolean = false,
+    val clippingCount: Long = 0L,
+    val isCalibrating: Boolean = false,
+    val isAudioActive: Boolean = false,
+    val silenceDurationMs: Long = 0L,
+    val activeThresholdDbFs: Double = -47.0,
+    val recordingDurationMs: Long = 0L,
+    val framesProcessed: Long = 0L,
+    val framesPerSecond: Double = 0.0,
+    val readErrors: Long = 0L,
+    val droppedSamples: Long = 0L,
+    val bufferUtilization: Float = 0f,
+    val bufferSamples: Int = 0,
+    val bufferCapacitySamples: Int = 80_000,
+    val isClientSilenced: Boolean = false
+)
+
+object AudioTelemetryFormatting {
+    fun formatDbFs(dbfs: Double): String {
+        if (dbfs <= AudioFrameMetrics.SILENCE_FLOOR_DBFS + 0.1) return "-∞ dBFS"
+        return String.format(Locale.US, "%.1f dBFS", dbfs)
+    }
+
+    fun formatRmsPeak(rms: Double, peak: Double): String =
+        String.format(Locale.US, "%.4f / %.4f", rms, peak)
+
+    fun formatDurationMs(durationMs: Long): String {
+        val safeMs = durationMs.coerceAtLeast(0L)
+        val totalSeconds = safeMs / 1000L
+        val minutes = totalSeconds / 60L
+        val seconds = totalSeconds % 60L
+        val tenths = (safeMs % 1000L) / 100L
+        return String.format(Locale.US, "%02d:%02d.%d", minutes, seconds, tenths)
+    }
+
+    fun formatDurationSeconds(totalSeconds: Long): String {
+        val safeSec = totalSeconds.coerceAtLeast(0L)
+        val minutes = safeSec / 60L
+        val seconds = safeSec % 60L
+        return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+
+    fun formatFps(fps: Double): String = String.format(Locale.US, "%.1f fps", fps)
+
+    fun formatStopLatency(latencyMs: Long?): String =
+        if (latencyMs == null || latencyMs < 0L) "Unavailable" else "${latencyMs} ms"
 }

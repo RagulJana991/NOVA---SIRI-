@@ -7,12 +7,19 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Engine contract for foreground-only microphone capture.
  * Extends [MicrophoneInput] from SpeechContracts.kt to avoid duplicate interfaces.
+ *
+ * Telemetry streams are split by update frequency so UI components subscribe only
+ * to the data they render, avoiding screen-wide recomposition.
  */
 interface AudioCaptureEngine : MicrophoneInput {
     val config: AudioCaptureConfig
     val status: StateFlow<CaptureStatus>
-    val telemetry: StateFlow<AudioTelemetrySnapshot>
     val lastError: StateFlow<AudioSourceError>
+    val waveformState: StateFlow<WaveformState>
+    val levelMeterState: StateFlow<LevelMeterState>
+    val statsState: StateFlow<AudioStatsState>
+    val durationSeconds: StateFlow<Long>
+    val telemetry: StateFlow<AudioTelemetrySnapshot>
 
     /**
      * Starts a foreground capture session inside [scope].
@@ -27,7 +34,7 @@ interface AudioCaptureEngine : MicrophoneInput {
     fun stop(reason: AudioStopReason)
 
     /**
-     * Immediately zeroes retained in-memory audio buffers.
+     * Immediately zeroes retained in-memory audio buffers and resets UI telemetry.
      */
     fun clearBuffer()
 }
@@ -45,27 +52,10 @@ sealed class PcmOpenResult {
  * ring buffer, analysis, throttling, and cleanup run identically under JVM tests.
  */
 interface PcmFrameSource {
-    /**
-     * Opens and starts the underlying audio source.
-     * [onInterrupted] may be invoked from a system callback thread when capture is
-     * silenced or interrupted by the OS (e.g., privacy toggle or incoming call).
-     */
     fun open(config: AudioCaptureConfig, onInterrupted: (String) -> Unit): PcmOpenResult
-
-    /**
-     * Reads up to [target].size samples into [target].
-     * Returns positive sample count, 0 for transient empty read, or negative error code.
-     */
     fun readFrame(target: ShortArray): Int
-
-    /**
-     * Stops and releases underlying audio resources. Safe to call multiple times.
-     */
     fun close()
 
-    /**
-     * Optional hint when a system callback marks the active capture client silenced.
-     */
     val isClientSilenced: Boolean
         get() = false
 }

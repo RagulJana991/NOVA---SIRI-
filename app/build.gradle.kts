@@ -13,8 +13,8 @@ android {
         applicationId = "com.nova.assistant"
         minSdk = 28
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0-phase1b"
+        versionCode = 3
+        versionName = "0.2.1-phase1b1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -24,6 +24,15 @@ android {
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+            }
+        }
+        create("profileable") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            optimization {
+                enable = false
             }
         }
     }

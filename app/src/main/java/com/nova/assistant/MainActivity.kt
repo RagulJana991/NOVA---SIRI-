@@ -142,8 +142,6 @@ class MainActivity : ComponentActivity() {
                     }
 
                     NovaRoute.AUDIO_DIAGNOSTICS -> {
-                        val audioState by audioCaptureViewModel.uiState.collectAsStateWithLifecycle()
-
                         LaunchedEffect(Unit) {
                             syncAudioPermissionState()
                         }
@@ -157,7 +155,13 @@ class MainActivity : ComponentActivity() {
                         BackHandler(onBack = handleBack)
 
                         AudioDiagnosticsScreen(
-                            uiState = audioState,
+                            controlStateFlow = audioCaptureViewModel.controlState,
+                            waveformStateFlow = audioCaptureViewModel.waveformState,
+                            levelMeterStateFlow = audioCaptureViewModel.levelMeterState,
+                            statsStateFlow = audioCaptureViewModel.statsState,
+                            durationSecondsFlow = audioCaptureViewModel.durationSeconds,
+                            displayModeFlow = audioCaptureViewModel.displayMode,
+                            onDisplayModeChange = audioCaptureViewModel::setDisplayMode,
                             onBackClick = handleBack,
                             onStartClick = {
                                 val granted = hasRecordAudioPermission()

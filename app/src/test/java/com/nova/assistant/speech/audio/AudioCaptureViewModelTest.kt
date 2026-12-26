@@ -3,12 +3,14 @@ package com.nova.assistant.speech.audio
 import android.media.AudioRecord
 import com.nova.assistant.core.Clock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -58,7 +60,6 @@ class AudioCaptureViewModelTest {
                 System.arraycopy(src, 0, target, 0, count)
                 return count
             }
-            // Trigger test hook when synthetic frames finish so test dispatcher never spins infinitely.
             onFramesExhausted?.invoke(this)
             return AudioRecord.ERROR_INVALID_OPERATION
         }
@@ -86,23 +87,22 @@ class AudioCaptureViewModelTest {
 
         viewModel.markPermissionRequestLaunched()
         viewModel.onPermissionResult(granted = false, shouldShowRationale = true)
-        assertEquals(MicrophonePermissionStatus.DENIED, viewModel.uiState.value.permissionStatus)
-        assertFalse(viewModel.uiState.value.isPermissionSettingsPromptVisible)
+        assertEquals(MicrophonePermissionStatus.DENIED, viewModel.controlState.value.permissionStatus)
+        assertFalse(viewModel.controlState.value.isPermissionSettingsPromptVisible)
         assertFalse(viewModel.startCaptureIfAllowed())
         assertEquals(0, source.openCalls)
 
-        // Repeated denial with shouldShowRationale=false -> permanently denied -> show Settings prompt.
         viewModel.markPermissionRequestLaunched()
         viewModel.onPermissionResult(granted = false, shouldShowRationale = false)
         assertEquals(
             MicrophonePermissionStatus.PERMANENTLY_DENIED,
-            viewModel.uiState.value.permissionStatus
+            viewModel.controlState.value.permissionStatus
         )
-        assertTrue(viewModel.uiState.value.isPermissionSettingsPromptVisible)
+        assertTrue(viewModel.controlState.value.isPermissionSettingsPromptVisible)
     }
 
     @Test
-    fun repeatedStartAndStop_preventsDuplicatesAndClearsBuffer() = runTest {
+    fun repeatedStartAndStop_preventsDuplicatesClearsBufferAndRecordsStopLatency() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val clock = FakeClock()
         val loudFrame = ShortArray(320) { 8_000 }
@@ -120,18 +120,16 @@ class AudioCaptureViewModelTest {
         val viewModel = AudioCaptureViewModel(engine = engine, scopeOverride = backgroundScope)
         viewModel.syncPermissionState(isGranted = true, shouldShowRationale = false)
 
-        // Start first session; duplicate start must return false.
         assertTrue(engine.start(backgroundScope))
         assertFalse(engine.start(backgroundScope))
         assertEquals(1, sources.size)
 
-        // Stop clears buffer and releases source.
         engine.stop(AudioStopReason.USER_STOP)
         assertEquals(CaptureStatus.STOPPED, engine.status.value)
         assertEquals(0, engine.telemetry.value.bufferSamples)
         assertEquals(1, sources[0].closeCalls)
+        assertNotNull(engine.statsState.value.stopLatencyMs)
 
-        // Second session starts cleanly after stop.
         assertTrue(engine.start(backgroundScope))
         assertEquals(2, sources.size)
         engine.stop(AudioStopReason.USER_STOP)
@@ -156,17 +154,14 @@ class AudioCaptureViewModelTest {
         assertEquals(CaptureStatus.STOPPED, engine.status.value)
         assertEquals(0, engine.telemetry.value.bufferSamples)
 
-        // Global mic off blocks starting.
         viewModel.setGlobalMicDisabled(true)
-        assertTrue(viewModel.uiState.value.globalMicDisabled)
+        assertTrue(viewModel.controlState.value.globalMicDisabled)
         assertFalse(viewModel.startCaptureIfAllowed())
-        assertEquals(AudioSourceError.MICROPHONE_DISABLED, viewModel.uiState.value.lastError)
+        assertEquals(AudioSourceError.MICROPHONE_DISABLED, viewModel.controlState.value.lastError)
 
-        // Re-enabling does NOT auto-restart recording.
         viewModel.setGlobalMicDisabled(false)
         assertEquals(CaptureStatus.STOPPED, engine.status.value)
 
-        // Device lock stops and clears active session.
         assertTrue(viewModel.startCaptureIfAllowed())
         viewModel.onDeviceLocked()
         advanceUntilIdle()
@@ -221,13 +216,11 @@ class AudioCaptureViewModelTest {
             ioDispatcher = dispatcher
         )
 
-        // First attempt: unsupported config fails safely.
         assertTrue(engine.start(this))
         advanceUntilIdle()
         assertEquals(CaptureStatus.ERROR, engine.status.value)
         assertEquals(AudioSourceError.UNSUPPORTED_CONFIG, engine.lastError.value)
 
-        // Second attempt recovers from previous failure, then encounters ERROR_DEAD_OBJECT.
         failOpen = false
         assertTrue(engine.start(this))
         advanceUntilIdle()
@@ -235,5 +228,118 @@ class AudioCaptureViewModelTest {
         assertEquals(AudioSourceError.READ_ERROR, engine.lastError.value)
         assertEquals(0, engine.telemetry.value.bufferSamples)
         assertTrue(engine.telemetry.value.readErrors >= 1L)
+    }
+
+    @Test
+    fun telemetryThrottling_decouplesUiRatesWhileProcessingAll50FramesPerSecond() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val clock = FakeClock(nowMs = 0L)
+        // 50 frames = 1.0 second of 20 ms audio frames at 16 kHz.
+        val frames = List(50) { idx -> ShortArray(320) { (1_000 + idx * 100).toShort() } }
+        val config = AudioCaptureConfig()
+        var lastWaveformSeq = 0L
+        var lastLevelDbfs = Double.NaN
+        var lastStatsFrames = 0L
+        var lastDurationSec = 0L
+        var waveformEmissions = 0
+        var levelEmissions = 0
+        var statsEmissions = 0
+        var durationEmissions = 0
+
+        lateinit var engine: AndroidAudioCaptureEngine
+        val source = object : PcmFrameSource {
+            private var index = 0
+            private var onInterrupted: ((String) -> Unit)? = null
+            override fun open(config: AudioCaptureConfig, onInterrupted: (String) -> Unit): PcmOpenResult {
+                this.onInterrupted = onInterrupted
+                return PcmOpenResult.Ready
+            }
+            override fun readFrame(target: ShortArray): Int {
+                // Observe any StateFlow updates produced by the previous frame synchronously.
+                if (index > 0) {
+                    val wf = engine.waveformState.value
+                    if (wf.isActive && wf.sequence != lastWaveformSeq) {
+                        lastWaveformSeq = wf.sequence
+                        waveformEmissions += 1
+                        assertEquals(config.waveformBarCount, wf.samples.size)
+                    }
+                    val lvl = engine.levelMeterState.value
+                    if (lvl.isActive && lvl.dbfs != lastLevelDbfs) {
+                        lastLevelDbfs = lvl.dbfs
+                        levelEmissions += 1
+                    }
+                    val st = engine.statsState.value
+                    if (st.framesProcessed > lastStatsFrames) {
+                        lastStatsFrames = st.framesProcessed
+                        statsEmissions += 1
+                    }
+                    val sec = engine.durationSeconds.value
+                    if (sec > lastDurationSec) {
+                        lastDurationSec = sec
+                        durationEmissions += 1
+                    }
+                }
+                if (index < frames.size) {
+                    clock.nowMs += 20L
+                    System.arraycopy(frames[index], 0, target, 0, frames[index].size)
+                    index += 1
+                    return target.size
+                }
+                onInterrupted?.invoke("done")
+                return AudioRecord.ERROR_INVALID_OPERATION
+            }
+            override fun close() {}
+        }
+
+        engine = AndroidAudioCaptureEngine(
+            config = config,
+            frameSourceFactory = { source },
+            clock = clock,
+            ioDispatcher = dispatcher
+        )
+
+        engine.start(this)
+        advanceUntilIdle()
+
+        // Full 50 audio frames processed (no audio throttling).
+        assertEquals(50L, engine.statsState.value.framesProcessed)
+        // Waveform throttled to ~15 FPS (every 66 ms -> at 80 ms steps -> ~12 updates/s, far below 50 fps).
+        assertTrue("Expected waveform emissions 11..16, got $waveformEmissions", waveformEmissions in 11..16)
+        // Level meter throttled to 10 FPS (every 100 ms -> 9..11 updates/s).
+        assertTrue("Expected level emissions 8..11, got $levelEmissions", levelEmissions in 8..11)
+        // Stats throttled to 2 FPS (every 500 ms -> 2 updates/s).
+        assertTrue("Expected stats emissions 1..3, got $statsEmissions", statsEmissions in 1..3)
+        // Duration updated once at 1 second.
+        assertEquals(1, durationEmissions)
+    }
+
+    @Test
+    fun shortReads_trackDroppedSamplesAndDebugDisplayModeDoesNotStopCapture() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val clock = FakeClock(nowMs = 0L)
+        val shortFrame = ShortArray(200) { 2_000 } // 120 fewer than 320
+        val engine = AndroidAudioCaptureEngine(
+            frameSourceFactory = {
+                FakePcmFrameSource(
+                    framesToEmit = listOf(shortFrame),
+                    clock = clock,
+                    onFramesExhausted = { it.triggerSystemInterruption() }
+                )
+            },
+            clock = clock,
+            ioDispatcher = dispatcher
+        )
+        val viewModel = AudioCaptureViewModel(engine = engine, scopeOverride = backgroundScope)
+        viewModel.syncPermissionState(isGranted = true, shouldShowRationale = false)
+
+        // Switching telemetry isolation mode never alters or stops capture engine.
+        assertTrue(viewModel.startCaptureIfAllowed())
+        viewModel.setDisplayMode(TelemetryDisplayMode.NO_WAVEFORM)
+        assertEquals(TelemetryDisplayMode.NO_WAVEFORM, viewModel.displayMode.value)
+        viewModel.setDisplayMode(TelemetryDisplayMode.FROZEN_ALL)
+        assertEquals(TelemetryDisplayMode.FROZEN_ALL, viewModel.displayMode.value)
+
+        advanceUntilIdle()
+        assertEquals(120L, engine.statsState.value.droppedSamples)
     }
 }

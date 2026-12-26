@@ -18,7 +18,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,12 +25,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Foreground-only PCM capture engine backed by [AudioRecord] via [PcmFrameSource].
  *
- * Guarantees:
- * - Zero disk writes, zero sample logging, zero network transmission.
- * - Single active session enforced with atomic transition guard (no duplicate AudioRecord).
- * - Never auto-restarts after stop, lock, backgrounding, error, or system interruption.
- * - Runs blocking PCM reads exclusively on [ioDispatcher].
- * - Clears bounded 5-second [AudioRingBuffer] on every stop, interruption, or error path.
+ * Audio processing always runs at full rate (50 frames/sec, 16 kHz mono PCM 16-bit,
+ * 20 ms frames, 5-second bounded circular buffer).
+ *
+ * UI telemetry streams are emitted independently off the main thread:
+ * - Waveform: ~15 FPS (66 ms), unboxed FloatArray snapshot
+ * - Level meter: 10 FPS (100 ms), pre-formatted dBFS label
+ * - Stats: 2 FPS (500 ms), pre-formatted RMS/peak/silence/FPS labels
+ * - Duration: 1 FPS (1000 ms), integer seconds (distinctUntilChanged)
+ * - Status / Error: on change only
  */
 class AndroidAudioCaptureEngine(
     override val config: AudioCaptureConfig = AudioCaptureConfig(),
@@ -54,16 +56,39 @@ class AndroidAudioCaptureEngine(
     private val sessionLock = Any()
     private var captureJob: Job? = null
     private var activeSource: PcmFrameSource? = null
-    private val zeroWaveform = List(config.waveformBarCount) { 0f }
+    private val emptyWaveform = WaveformState.empty(config.waveformBarCount)
+    private val emptyLevel = LevelMeterState()
+    private val emptyStats = AudioStatsState(bufferCapacitySamples = config.ringBufferCapacitySamples)
+
+    @Volatile
+    private var lastStopLatencyMs: Long? = null
+
+    @Volatile
+    private var lastFramesProcessed: Long = 0L
+
+    @Volatile
+    private var lastDroppedSamples: Long = 0L
 
     private val _status = MutableStateFlow(CaptureStatus.IDLE)
     override val status: StateFlow<CaptureStatus> = _status.asStateFlow()
 
-    private val _telemetry = MutableStateFlow(emptyTelemetry())
-    override val telemetry: StateFlow<AudioTelemetrySnapshot> = _telemetry.asStateFlow()
-
     private val _lastError = MutableStateFlow(AudioSourceError.NONE)
     override val lastError: StateFlow<AudioSourceError> = _lastError.asStateFlow()
+
+    private val _waveformState = MutableStateFlow(emptyWaveform)
+    override val waveformState: StateFlow<WaveformState> = _waveformState.asStateFlow()
+
+    private val _levelMeterState = MutableStateFlow(emptyLevel)
+    override val levelMeterState: StateFlow<LevelMeterState> = _levelMeterState.asStateFlow()
+
+    private val _statsState = MutableStateFlow(emptyStats)
+    override val statsState: StateFlow<AudioStatsState> = _statsState.asStateFlow()
+
+    private val _durationSeconds = MutableStateFlow(0L)
+    override val durationSeconds: StateFlow<Long> = _durationSeconds.asStateFlow()
+
+    private val _telemetry = MutableStateFlow(emptyTelemetry())
+    override val telemetry: StateFlow<AudioTelemetrySnapshot> = _telemetry.asStateFlow()
 
     override val isAvailable: Boolean
         get() = true
@@ -75,9 +100,11 @@ class AndroidAudioCaptureEngine(
             }
             _lastError.value = AudioSourceError.NONE
             _status.value = CaptureStatus.INITIALIZING
+            lastFramesProcessed = 0L
+            lastDroppedSamples = 0L
             ringBuffer.clear()
             silenceDetector.reset()
-            _telemetry.value = emptyTelemetry()
+            resetTelemetryStreams(keepStopLatency = true, preserveSessionCounters = false)
 
             val source = frameSourceFactory()
             activeSource = source
@@ -90,13 +117,13 @@ class AndroidAudioCaptureEngine(
     }
 
     override fun stop(reason: AudioStopReason) {
+        val stopStartMs = clock.currentTimeMillis()
         val jobToCancel: Job?
         val sourceToClose: PcmFrameSource?
         synchronized(sessionLock) {
             if (!isRunning.compareAndSet(true, false)) {
-                // Already stopped; still ensure buffer is wiped and status reflects final state.
                 ringBuffer.clear()
-                _telemetry.value = emptyTelemetry()
+                resetTelemetryStreams(keepStopLatency = true)
                 return
             }
             jobToCancel = captureJob
@@ -105,7 +132,6 @@ class AndroidAudioCaptureEngine(
             activeSource = null
         }
 
-        // Immediately unblock any pending read() before cancelling the coroutine.
         try {
             sourceToClose?.close()
         } catch (_: Throwable) {
@@ -114,6 +140,9 @@ class AndroidAudioCaptureEngine(
         jobToCancel?.cancel()
         ringBuffer.clear()
         silenceDetector.reset()
+
+        val stopElapsedMs = (clock.currentTimeMillis() - stopStartMs).coerceAtLeast(0L)
+        lastStopLatencyMs = stopElapsedMs
 
         val nextStatus = when (reason) {
             AudioStopReason.SYSTEM_INTERRUPTED -> CaptureStatus.INTERRUPTED
@@ -132,13 +161,18 @@ class AndroidAudioCaptureEngine(
         }
         _lastError.value = nextError
         _status.value = nextStatus
-        _telemetry.value = emptyTelemetry()
+        resetTelemetryStreams(keepStopLatency = true)
     }
 
     override fun clearBuffer() {
         ringBuffer.clear()
+        _waveformState.value = emptyWaveform
+        _levelMeterState.value = emptyLevel
+        _statsState.value = _statsState.value.copy(
+            bufferSamples = 0,
+            bufferUtilization = 0f
+        )
         _telemetry.value = _telemetry.value.copy(
-            waveform = zeroWaveform,
             bufferSamples = 0,
             bufferUtilization = 0f
         )
@@ -148,12 +182,18 @@ class AndroidAudioCaptureEngine(
         val frameSamples = ShortArray(config.samplesPerFrame)
         val waveformScratch = FloatArray(config.waveformBarCount)
         var waveformWriteCursor = 0
+        var waveformSequence = 0L
+
         var framesProcessed = 0L
         var readErrors = 0L
+        var droppedSamples = 0L
         var clippingCount = 0L
         var peakHoldDbfs = AudioFrameMetrics.SILENCE_FLOOR_DBFS
         var recordingDurationMs = 0L
-        var lastUiEmitMs = 0L
+        var lastWaveformEmitMs = 0L
+        var lastLevelEmitMs = 0L
+        var lastStatsEmitMs = 0L
+        var sessionStartMs = 0L
         var terminalStatus: CaptureStatus? = null
         var terminalError: AudioSourceError = AudioSourceError.NONE
 
@@ -172,7 +212,11 @@ class AndroidAudioCaptureEngine(
             }
 
             _status.value = CaptureStatus.LISTENING
-            lastUiEmitMs = clock.currentTimeMillis()
+            val startNow = clock.currentTimeMillis()
+            sessionStartMs = startNow
+            lastWaveformEmitMs = startNow
+            lastLevelEmitMs = startNow
+            lastStatsEmitMs = startNow
 
             var consecutiveErrors = 0
             while (isRunning.get()) {
@@ -199,9 +243,14 @@ class AndroidAudioCaptureEngine(
                 }
 
                 if (readCount == 0) {
-                    // Cooperatively yield on transient empty reads to avoid busy-spinning.
                     yield()
                     continue
+                }
+
+                if (readCount < config.samplesPerFrame) {
+                    // Short read means fewer samples than one nominal 20 ms frame.
+                    droppedSamples += (config.samplesPerFrame - readCount).toLong()
+                    lastDroppedSamples = droppedSamples
                 }
 
                 consecutiveErrors = 0
@@ -211,6 +260,7 @@ class AndroidAudioCaptureEngine(
                 silenceDetector.processFrame(metrics.dbfs, frameDurationMs)
 
                 framesProcessed += 1
+                lastFramesProcessed = framesProcessed
                 recordingDurationMs += frameDurationMs.toLong()
                 if (metrics.isClipping) clippingCount += 1
                 if (metrics.dbfs > peakHoldDbfs) peakHoldDbfs = metrics.dbfs
@@ -220,10 +270,68 @@ class AndroidAudioCaptureEngine(
                 waveformWriteCursor = (waveformWriteCursor + 1) % waveformScratch.size
 
                 val nowMs = clock.currentTimeMillis()
-                if (nowMs - lastUiEmitMs >= config.uiEmitIntervalMs) {
-                    lastUiEmitMs = nowMs
+
+                // 1) Waveform stream (~15 FPS): bounded unboxed FloatArray snapshot (never 80k samples).
+                if (nowMs - lastWaveformEmitMs >= config.waveformEmitIntervalMs) {
+                    lastWaveformEmitMs = nowMs
+                    waveformSequence += 1
+                    _waveformState.value = WaveformState(
+                        samples = snapshotWaveformArray(waveformScratch, waveformWriteCursor),
+                        sequence = waveformSequence,
+                        isActive = true,
+                        isClipping = metrics.isClipping
+                    )
+                }
+
+                // 2) Level meter stream (10 FPS): pre-formatted dBFS label off main thread.
+                if (nowMs - lastLevelEmitMs >= config.levelMeterEmitIntervalMs) {
+                    lastLevelEmitMs = nowMs
+                    _levelMeterState.value = LevelMeterState(
+                        normalizedAmplitude = metrics.normalizedAmplitude,
+                        dbfs = metrics.dbfs,
+                        dbfsLabel = AudioTelemetryFormatting.formatDbFs(metrics.dbfs),
+                        isClipping = metrics.isClipping,
+                        isActive = true
+                    )
+                }
+
+                // 3) Numerical stats stream (2 FPS): pre-formatted text labels off main thread.
+                if (nowMs - lastStatsEmitMs >= config.statsEmitIntervalMs) {
+                    lastStatsEmitMs = nowMs
+                    val elapsedSec = ((nowMs - sessionStartMs).coerceAtLeast(1L)) / 1000.0
+                    val fps = framesProcessed.toDouble() / elapsedSec
+                    val bufferSize = ringBuffer.sizeSamples()
+                    val bufferUtil = ringBuffer.utilizationFraction()
+
+                    _statsState.value = AudioStatsState(
+                        rms = metrics.rms,
+                        peak = metrics.peak,
+                        rmsPeakLabel = AudioTelemetryFormatting.formatRmsPeak(metrics.rms, metrics.peak),
+                        peakHoldDbfs = peakHoldDbfs,
+                        peakHoldLabel = AudioTelemetryFormatting.formatDbFs(peakHoldDbfs),
+                        isClipping = metrics.isClipping,
+                        clippingCount = clippingCount,
+                        isCalibrating = silenceDetector.isCalibrating,
+                        isAudioActive = silenceDetector.isAudioActive,
+                        silenceDurationMs = silenceDetector.silenceDurationMs,
+                        silenceDurationLabel = AudioTelemetryFormatting.formatDurationMs(
+                            silenceDetector.silenceDurationMs
+                        ),
+                        activeThresholdDbFs = silenceDetector.activityThresholdDbFs,
+                        framesProcessed = framesProcessed,
+                        framesPerSecond = fps,
+                        framesPerSecondLabel = AudioTelemetryFormatting.formatFps(fps),
+                        readErrors = readErrors,
+                        droppedSamples = droppedSamples,
+                        bufferUtilization = bufferUtil,
+                        bufferSamples = bufferSize,
+                        bufferCapacitySamples = ringBuffer.capacitySamples,
+                        stopLatencyMs = lastStopLatencyMs,
+                        stopLatencyLabel = AudioTelemetryFormatting.formatStopLatency(lastStopLatencyMs),
+                        isClientSilenced = source.isClientSilenced
+                    )
+
                     _telemetry.value = AudioTelemetrySnapshot(
-                        waveform = snapshotWaveform(waveformScratch, waveformWriteCursor),
                         rms = metrics.rms,
                         peak = metrics.peak,
                         normalizedAmplitude = metrics.normalizedAmplitude,
@@ -237,12 +345,20 @@ class AndroidAudioCaptureEngine(
                         activeThresholdDbFs = silenceDetector.activityThresholdDbFs,
                         recordingDurationMs = recordingDurationMs,
                         framesProcessed = framesProcessed,
+                        framesPerSecond = fps,
                         readErrors = readErrors,
-                        bufferUtilization = ringBuffer.utilizationFraction(),
-                        bufferSamples = ringBuffer.sizeSamples(),
+                        droppedSamples = droppedSamples,
+                        bufferUtilization = bufferUtil,
+                        bufferSamples = bufferSize,
                         bufferCapacitySamples = ringBuffer.capacitySamples,
                         isClientSilenced = source.isClientSilenced
                     )
+                }
+
+                // 4) Duration stream (1 FPS): integer seconds only (distinctUntilChanged via StateFlow).
+                val currentDurationSec = recordingDurationMs / config.durationEmitIntervalMs
+                if (_durationSeconds.value != currentDurationSec) {
+                    _durationSeconds.value = currentDurationSec
                 }
             }
         } catch (_: CancellationException) {
@@ -253,7 +369,6 @@ class AndroidAudioCaptureEngine(
                 terminalError = AudioSourceError.READ_ERROR
             }
         } finally {
-            // Always wipe audio scratch memory and release hardware resources.
             frameSamples.fill(0)
             waveformScratch.fill(0f)
             ringBuffer.clear()
@@ -275,9 +390,19 @@ class AndroidAudioCaptureEngine(
             if (terminalStatus != null) {
                 _lastError.value = terminalError
                 _status.value = terminalStatus
+                _waveformState.value = emptyWaveform
+                _levelMeterState.value = emptyLevel
+                _statsState.value = emptyStats.copy(
+                    framesProcessed = framesProcessed,
+                    readErrors = readErrors,
+                    droppedSamples = droppedSamples,
+                    stopLatencyMs = lastStopLatencyMs,
+                    stopLatencyLabel = AudioTelemetryFormatting.formatStopLatency(lastStopLatencyMs)
+                )
                 _telemetry.value = emptyTelemetry().copy(
                     framesProcessed = framesProcessed,
                     readErrors = readErrors,
+                    droppedSamples = droppedSamples,
                     recordingDurationMs = recordingDurationMs
                 )
             }
@@ -290,16 +415,36 @@ class AndroidAudioCaptureEngine(
         }
     }
 
-    private fun snapshotWaveform(scratch: FloatArray, cursor: Int): List<Float> {
-        val result = ArrayList<Float>(scratch.size)
-        for (i in scratch.indices) {
-            result.add(scratch[(cursor + i) % scratch.size])
+    private fun snapshotWaveformArray(scratch: FloatArray, cursor: Int): FloatArray {
+        val out = FloatArray(scratch.size)
+        val firstPart = scratch.size - cursor
+        System.arraycopy(scratch, cursor, out, 0, firstPart)
+        if (cursor > 0) {
+            System.arraycopy(scratch, 0, out, firstPart, cursor)
         }
-        return result
+        return out
+    }
+
+    private fun resetTelemetryStreams(
+        keepStopLatency: Boolean,
+        preserveSessionCounters: Boolean = true
+    ) {
+        val latency = if (keepStopLatency) lastStopLatencyMs else null
+        val savedFrames = if (preserveSessionCounters) lastFramesProcessed else 0L
+        val savedDropped = if (preserveSessionCounters) lastDroppedSamples else 0L
+        _waveformState.value = emptyWaveform
+        _levelMeterState.value = emptyLevel
+        _durationSeconds.value = 0L
+        _statsState.value = emptyStats.copy(
+            framesProcessed = savedFrames,
+            droppedSamples = savedDropped,
+            stopLatencyMs = latency,
+            stopLatencyLabel = AudioTelemetryFormatting.formatStopLatency(latency)
+        )
+        _telemetry.value = emptyTelemetry()
     }
 
     private fun emptyTelemetry(): AudioTelemetrySnapshot = AudioTelemetrySnapshot(
-        waveform = zeroWaveform,
         bufferSamples = 0,
         bufferCapacitySamples = ringBuffer.capacitySamples
     )
@@ -481,7 +626,7 @@ class AndroidAudioRecordSource(
             recordingCallback = callback
             record.registerAudioRecordingCallback(appContext.mainExecutor, callback)
         } catch (_: Throwable) {
-            // Callback registration is best-effort; capture still works safely without it.
+            // Callback registration is best-effort.
         }
     }
 

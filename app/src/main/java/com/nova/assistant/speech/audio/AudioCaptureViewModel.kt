@@ -10,10 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Coordinates foreground microphone permission state, global microphone-off switch,
- * lifecycle/lock cleanup, and [AudioCaptureEngine] telemetry for Audio Diagnostics UI.
- *
- * Never requests permissions automatically and never auto-restarts recording.
+ * Coordinates low-frequency microphone controls/permissions separately from
+ * high-frequency audio telemetry streams so Compose recomposes only leaf widgets.
  */
 class AudioCaptureViewModel(
     private val engine: AudioCaptureEngine,
@@ -27,18 +25,25 @@ class AudioCaptureViewModel(
     private var hasRequestedPermissionBefore: Boolean = false
     private var sessionCounter: Int = 0
 
-    private val _uiState = MutableStateFlow(
-        AudioDiagnosticsUiState(
-            config = engine.config,
-            telemetry = engine.telemetry.value
-        )
-    )
-    val uiState: StateFlow<AudioDiagnosticsUiState> = _uiState.asStateFlow()
+    // Low-frequency state: emitted ON CHANGE only.
+    private val _controlState = MutableStateFlow(AudioControlState(config = engine.config))
+    val controlState: StateFlow<AudioControlState> = _controlState.asStateFlow()
+
+    // Debug-only telemetry isolation mode (A/B/C/D). Never alters audio capture.
+    private val _displayMode = MutableStateFlow(TelemetryDisplayMode.FULL)
+    val displayMode: StateFlow<TelemetryDisplayMode> = _displayMode.asStateFlow()
+
+    // Independent telemetry streams forwarded directly (no monolithic state copying).
+    val waveformState: StateFlow<WaveformState> = engine.waveformState      // ~15 FPS
+    val levelMeterState: StateFlow<LevelMeterState> = engine.levelMeterState // 10 FPS
+    val statsState: StateFlow<AudioStatsState> = engine.statsState           // 2 FPS
+    val durationSeconds: StateFlow<Long> = engine.durationSeconds            // 1 FPS
+    val telemetry: StateFlow<AudioTelemetrySnapshot> = engine.telemetry      // 2 FPS
 
     init {
         workScope.launch {
             engine.status.collect { status ->
-                val current = _uiState.value
+                val current = _controlState.value
                 val detail = when (status) {
                     CaptureStatus.IDLE -> "Ready for foreground microphone test."
                     CaptureStatus.REQUESTING_PERMISSION -> "Waiting for Android microphone permission..."
@@ -49,7 +54,7 @@ class AudioCaptureViewModel(
                         ?: "Capture interrupted."
                     CaptureStatus.ERROR -> engine.lastError.value.label ?: "Audio capture error."
                 }
-                _uiState.value = current.copy(
+                _controlState.value = current.copy(
                     captureStatus = status,
                     statusDetail = detail,
                     lastError = engine.lastError.value
@@ -57,37 +62,36 @@ class AudioCaptureViewModel(
             }
         }
         workScope.launch {
-            engine.telemetry.collect { telemetry ->
-                _uiState.value = _uiState.value.copy(telemetry = telemetry)
-            }
-        }
-        workScope.launch {
             engine.lastError.collect { error ->
-                _uiState.value = _uiState.value.copy(lastError = error)
+                val current = _controlState.value
+                if (current.lastError != error) {
+                    _controlState.value = current.copy(lastError = error)
+                }
             }
         }
     }
 
-    /**
-     * Synchronizes current Android permission status (e.g., on screen entry or return from Settings).
-     * Never starts recording automatically.
-     */
+    fun setDisplayMode(mode: TelemetryDisplayMode) {
+        _displayMode.value = mode
+    }
+
     fun syncPermissionState(isGranted: Boolean, shouldShowRationale: Boolean) {
         if (isGranted) {
             hasPreviouslyBeenGranted = true
-            _uiState.value = _uiState.value.copy(
+            val current = _controlState.value
+            _controlState.value = current.copy(
                 permissionStatus = MicrophonePermissionStatus.GRANTED,
                 isPermissionSettingsPromptVisible = false,
-                lastError = if (_uiState.value.lastError == AudioSourceError.PERMISSION_DENIED) {
+                lastError = if (current.lastError == AudioSourceError.PERMISSION_DENIED) {
                     AudioSourceError.NONE
                 } else {
-                    _uiState.value.lastError
+                    current.lastError
                 }
             )
             return
         }
 
-        // Permission is NOT granted. Check engine status directly so no race window exists.
+        // Check engine status directly so no UI collector race window exists.
         if (isEngineActive()) {
             engine.stop(AudioStopReason.PERMISSION_REVOKED)
         } else {
@@ -102,7 +106,7 @@ class AudioCaptureViewModel(
             else -> MicrophonePermissionStatus.NOT_REQUESTED
         }
 
-        _uiState.value = _uiState.value.copy(
+        _controlState.value = _controlState.value.copy(
             permissionStatus = status,
             isPermissionSettingsPromptVisible =
                 status == MicrophonePermissionStatus.PERMANENTLY_DENIED ||
@@ -121,7 +125,7 @@ class AudioCaptureViewModel(
 
     fun markPermissionRequestLaunched() {
         hasRequestedPermissionBefore = true
-        _uiState.value = _uiState.value.copy(
+        _controlState.value = _controlState.value.copy(
             captureStatus = CaptureStatus.REQUESTING_PERMISSION,
             statusDetail = "Waiting for Android microphone permission..."
         )
@@ -133,7 +137,7 @@ class AudioCaptureViewModel(
         if (granted) {
             startCaptureIfAllowed()
         } else {
-            _uiState.value = _uiState.value.copy(
+            _controlState.value = _controlState.value.copy(
                 captureStatus = CaptureStatus.IDLE,
                 lastError = AudioSourceError.PERMISSION_DENIED
             )
@@ -141,9 +145,9 @@ class AudioCaptureViewModel(
     }
 
     fun startCaptureIfAllowed(): Boolean {
-        val current = _uiState.value
+        val current = _controlState.value
         if (current.globalMicDisabled) {
-            _uiState.value = current.copy(
+            _controlState.value = current.copy(
                 lastError = AudioSourceError.MICROPHONE_DISABLED,
                 statusDetail = AudioSourceError.MICROPHONE_DISABLED.label
                     ?: "Global microphone switch is off."
@@ -151,7 +155,7 @@ class AudioCaptureViewModel(
             return false
         }
         if (current.permissionStatus != MicrophonePermissionStatus.GRANTED) {
-            _uiState.value = current.copy(
+            _controlState.value = current.copy(
                 lastError = AudioSourceError.PERMISSION_DENIED,
                 statusDetail = "Grant microphone permission before starting."
             )
@@ -160,7 +164,7 @@ class AudioCaptureViewModel(
         val started = engine.start(workScope)
         if (started) {
             sessionCounter += 1
-            _uiState.value = _uiState.value.copy(
+            _controlState.value = _controlState.value.copy(
                 sessionCount = sessionCounter,
                 lastError = AudioSourceError.NONE,
                 statusDetail = "Starting foreground microphone capture..."
@@ -171,7 +175,7 @@ class AudioCaptureViewModel(
 
     fun stopCapture(reason: AudioStopReason = AudioStopReason.USER_STOP) {
         engine.stop(reason)
-        _uiState.value = _uiState.value.copy(
+        _controlState.value = _controlState.value.copy(
             captureStatus = when (reason) {
                 AudioStopReason.SYSTEM_INTERRUPTED -> CaptureStatus.INTERRUPTED
                 AudioStopReason.CAPTURE_ERROR -> CaptureStatus.ERROR
@@ -189,19 +193,20 @@ class AudioCaptureViewModel(
         if (disabled) {
             engine.stop(AudioStopReason.MICROPHONE_DISABLED)
             engine.clearBuffer()
-            _uiState.value = _uiState.value.copy(
+            _controlState.value = _controlState.value.copy(
                 globalMicDisabled = true,
                 captureStatus = CaptureStatus.STOPPED,
                 lastError = AudioSourceError.MICROPHONE_DISABLED,
                 statusDetail = AudioStopReason.MICROPHONE_DISABLED.message
             )
         } else {
-            _uiState.value = _uiState.value.copy(
+            val current = _controlState.value
+            _controlState.value = current.copy(
                 globalMicDisabled = false,
-                lastError = if (_uiState.value.lastError == AudioSourceError.MICROPHONE_DISABLED) {
+                lastError = if (current.lastError == AudioSourceError.MICROPHONE_DISABLED) {
                     AudioSourceError.NONE
                 } else {
-                    _uiState.value.lastError
+                    current.lastError
                 },
                 statusDetail = "Global microphone switch enabled. Tap Start Microphone Test to begin."
             )

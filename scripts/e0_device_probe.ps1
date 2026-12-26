@@ -89,71 +89,90 @@ $thermalTypes = Invoke-AdbShell "for z in /sys/class/thermal/thermal_zone*; do t
 $glInfo = Invoke-AdbShell "dumpsys SurfaceFlinger 2>/dev/null | grep -E 'GLES:|Vulkan' | head -n 10"
 $powerPolicy = Invoke-AdbShell "settings get global low_power"
 
-$md = @"
-# Experiment E0 — Physical Device Baseline Report
+$emDash = [char]0x2014
+$propRowsText = ($propRows -join "`n")
 
-**Captured:** $timestamp  
-**Mode:** Read-only ``adb`` probe (no device modifications, no calls/SMS)
+$template = @'
+# Experiment E0 __EMDASH__ Physical Device Baseline Report
+
+**Captured:** __TIMESTAMP__  
+**Mode:** Read-only `adb` probe (no device modifications, no calls/SMS)
 
 ## 1. Device & OS Properties
 
 | Property | Key | Value |
 | --- | --- | --- |
-$($propRows -join "`n")
-| Kernel Page Size | ``getconf PAGE_SIZE`` | ``$pageSize`` |
-| Logical CPU Cores | ``nproc`` | ``$cpuCount`` |
-| Low Power Mode | ``settings get global low_power`` | ``$powerPolicy`` |
+__PROP_ROWS__
+| Kernel Page Size | `getconf PAGE_SIZE` | `__PAGE_SIZE__` |
+| Logical CPU Cores | `nproc` | `__CPU_COUNT__` |
+| Low Power Mode | `settings get global low_power` | `__LOW_POWER__` |
 
 ## 2. Kernel
 
-``````text
-$kernel
-``````
+```text
+__KERNEL__
+```
 
 ## 3. Memory & Swap (Physical vs Swap/zRAM)
 
-``````text
-$meminfo
-``````
+```text
+__MEMINFO__
+```
 
 ## 4. CPU Features & Max Frequencies
 
-``````text
-$cpuFeatures
+```text
+__CPU_FEATURES__
 
-$cpuMaxFreq
-``````
+__CPU_MAX_FREQ__
+```
 
 ## 5. Graphics / Vulkan Summary
 
-``````text
-$glInfo
-``````
+```text
+__GL_INFO__
+```
 
 ## 6. Storage (/data & Shared Storage)
 
-``````text
-$storage
-``````
+```text
+__STORAGE__
+```
 
 ## 7. Thermal Zones (first 40)
 
-``````text
-$thermalTypes
-``````
+```text
+__THERMAL_TYPES__
+```
 
 ## 8. Checklist After Running E0
 
 - [ ] Confirm physical RAM matches **8 GB** target (do not count OEM virtual extended RAM).
-- [ ] Confirm kernel page size (`4096` vs `16384`) — still build all native libs for **16 KB** alignment.
+- [ ] Confirm kernel page size (`4096` vs `16384`) __EMDASH__ still build all native libs for **16 KB** alignment.
 - [ ] Confirm ARMv8/v9 SIMD flags (`asimddp` / `dotprod`, `i8mm`, `fp16`, `asimdhp`, `sve`) for `llama.cpp` / `sherpa-onnx` CMake flags.
 - [ ] Verify free storage is `>= 10 GB` for dev models, logs, and test clips.
 - [ ] Record exact OriginOS 6 background whitelist menu names on this build for Experiment E6.
-"@
+'@
+
+$md = $template.
+    Replace('__EMDASH__', $emDash).
+    Replace('__TIMESTAMP__', $timestamp).
+    Replace('__PROP_ROWS__', $propRowsText).
+    Replace('__PAGE_SIZE__', $pageSize).
+    Replace('__CPU_COUNT__', $cpuCount).
+    Replace('__LOW_POWER__', $powerPolicy).
+    Replace('__KERNEL__', $kernel).
+    Replace('__MEMINFO__', $meminfo).
+    Replace('__CPU_FEATURES__', $cpuFeatures).
+    Replace('__CPU_MAX_FREQ__', $cpuMaxFreq).
+    Replace('__GL_INFO__', $glInfo).
+    Replace('__STORAGE__', $storage).
+    Replace('__THERMAL_TYPES__', $thermalTypes)
 
 $outDir = Split-Path -Parent $OutputFile
 if (-not (Test-Path $outDir)) {
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 }
-Set-Content -Path $OutputFile -Value $md -Encoding UTF8
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText($OutputFile, $md, $utf8NoBom)
 Write-Host "Wrote E0 baseline report to: $OutputFile" -ForegroundColor Green

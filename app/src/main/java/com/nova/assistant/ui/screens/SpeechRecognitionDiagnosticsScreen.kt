@@ -35,7 +35,9 @@ import com.nova.assistant.speech.asr.WhisperEngineState
 import com.nova.assistant.speech.asr.WhisperMemorySnapshot
 import com.nova.assistant.models.ModelManagementUiState
 import com.nova.assistant.speech.asr.RecognitionLanguage
+import com.nova.assistant.speech.asr.BenchmarkMode
 import com.nova.assistant.speech.asr.SpeechRecognitionSessionUiState
+import com.nova.assistant.speech.asr.ThreadBenchmarkUiState
 import com.nova.assistant.speech.audio.WaveformState
 import com.nova.assistant.ui.components.BadgeTone
 import com.nova.assistant.ui.components.DiagnosticBadge
@@ -44,6 +46,7 @@ import com.nova.assistant.ui.components.DiagnosticRow
 import com.nova.assistant.ui.components.DiagnosticSectionCard
 import com.nova.assistant.ui.components.ModelManagementSectionCard
 import com.nova.assistant.ui.components.SpeechRecognitionSessionCard
+import com.nova.assistant.ui.components.ThreadBenchmarkCard
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import com.nova.assistant.ui.theme.NovaPalette
@@ -73,7 +76,14 @@ fun SpeechRecognitionDiagnosticsScreen(
     onStartListeningClick: () -> Unit = {},
     onStopAndTranscribeClick: () -> Unit = {},
     onCancelTranscriptionClick: () -> Unit = {},
-    onClearTranscriptClick: () -> Unit = {}
+    onClearTranscriptClick: () -> Unit = {},
+    benchmarkState: ThreadBenchmarkUiState = ThreadBenchmarkUiState(),
+    onBenchmarkModeSelected: (BenchmarkMode) -> Unit = {},
+    onBenchmarkRefSelected: (Int) -> Unit = {},
+    onBenchmarkCaptureClick: () -> Unit = {},
+    onBenchmarkStopCaptureClick: () -> Unit = {},
+    onBenchmarkStartClick: () -> Unit = {},
+    onBenchmarkCancelClick: () -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -231,6 +241,19 @@ fun SpeechRecognitionDiagnosticsScreen(
                     onStopAndTranscribeClick = onStopAndTranscribeClick,
                     onCancelClick = onCancelTranscriptionClick,
                     onClearTranscriptClick = onClearTranscriptClick
+                )
+            }
+
+            item(key = "thread_benchmark") {
+                ThreadBenchmarkCard(
+                    state = benchmarkState,
+                    isModelLoaded = modelState.isLoadedInMemory,
+                    onSelectMode = onBenchmarkModeSelected,
+                    onSelectRef = onBenchmarkRefSelected,
+                    onCaptureSampleClick = onBenchmarkCaptureClick,
+                    onStopCaptureClick = onBenchmarkStopCaptureClick,
+                    onStartBenchmarkClick = onBenchmarkStartClick,
+                    onCancelBenchmarkClick = onBenchmarkCancelClick
                 )
             }
 

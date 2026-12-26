@@ -127,6 +127,13 @@ class ModelManagementTest {
         override fun getLastMaxNoSpeechProb(): Float = 0f
         override fun getInferenceProgress(): Int = -1
         override fun getLastInferenceDurationMs(): Long = 0L
+        override fun getLastMelMs(): Double = 0.0
+        override fun getLastEncodeMs(): Double = 0.0
+        override fun getLastDecodeMs(): Double = 0.0
+        override fun getLastBatchdMs(): Double = 0.0
+        override fun getLastPromptMs(): Double = 0.0
+        override fun getLastSampleMs(): Double = 0.0
+        override fun getLastExtractMs(): Double = 0.0
         override fun clearLastTranscript() = Unit
         override fun requestCancel() = Unit
         override fun getLastError(): String = lastErr

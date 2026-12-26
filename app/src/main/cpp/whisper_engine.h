@@ -61,6 +61,13 @@ struct TranscriptSnapshot {
     int32_t segmentCount = 0;
     float maxNoSpeechProb = 0.0f;
     int64_t inferenceDurationMs = 0;
+    double melMs = 0.0;
+    double encodeMs = 0.0;
+    double decodeMs = 0.0;
+    double batchdMs = 0.0;
+    double promptMs = 0.0;
+    double sampleMs = 0.0;
+    double extractMs = 0.0;
 };
 
 /**

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cctype>
+#include <cstdio>
+#include <cstring>
 #include <sstream>
 #include <vector>
 
@@ -28,6 +30,36 @@ namespace {
 
 // Privacy boundary: suppress whisper.cpp internal stdout/stderr logging of audio/transcripts.
 void silentLogCallback(ggml_log_level /*level*/, const char* /*text*/, void* /*user_data*/) {
+}
+
+struct CapturedStageTimings {
+    double melMs = 0.0;
+    double sampleMs = 0.0;
+    double encodeMs = 0.0;
+    double decodeMs = 0.0;
+    double batchdMs = 0.0;
+    double promptMs = 0.0;
+};
+
+// Parses ONLY numeric timing lines emitted by whisper_print_timings().
+// Drops every other message so no text/tokens can ever be retained or printed.
+void timingCaptureCallback(ggml_log_level /*level*/, const char* text, void* user_data) {
+    if (text == nullptr || user_data == nullptr) return;
+    auto* out = static_cast<CapturedStageTimings*>(user_data);
+    double val = 0.0;
+    if (const char* p = std::strstr(text, "mel time =")) {
+        if (std::sscanf(p, "mel time = %lf ms", &val) == 1) out->melMs = val;
+    } else if (const char* p = std::strstr(text, "sample time =")) {
+        if (std::sscanf(p, "sample time = %lf ms", &val) == 1) out->sampleMs = val;
+    } else if (const char* p = std::strstr(text, "encode time =")) {
+        if (std::sscanf(p, "encode time = %lf ms", &val) == 1) out->encodeMs = val;
+    } else if (const char* p = std::strstr(text, "decode time =")) {
+        if (std::sscanf(p, "decode time = %lf ms", &val) == 1) out->decodeMs = val;
+    } else if (const char* p = std::strstr(text, "batchd time =")) {
+        if (std::sscanf(p, "batchd time = %lf ms", &val) == 1) out->batchdMs = val;
+    } else if (const char* p = std::strstr(text, "prompt time =")) {
+        if (std::sscanf(p, "prompt time = %lf ms", &val) == 1) out->promptMs = val;
+    }
 }
 
 std::string trimAscii(const std::string& input) {
@@ -245,18 +277,26 @@ TranscribeResultCode WhisperEngine::transcribe(
     params.progress_callback = &WhisperEngine::progressCallbackThunk;
     params.progress_callback_user_data = this;
 
+    whisper_reset_timings(ctxSnapshot);
     const auto startTime = std::chrono::steady_clock::now();
     const int rc = whisper_full(ctxSnapshot, params, pcmSamples, sampleCount);
     const auto endTime = std::chrono::steady_clock::now();
     const int64_t durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count();
+
+    CapturedStageTimings stageTimings{};
+    whisper_log_set(&timingCaptureCallback, &stageTimings);
+    whisper_print_timings(ctxSnapshot);
+    whisper_log_set(&silentLogCallback, nullptr);
 
     const bool wasCancelled = cancelRequested_.load(std::memory_order_relaxed);
     std::string combinedText;
     std::string detectedLang;
     int32_t segCount = 0;
     float maxNoSpeech = 0.0f;
+    double extractMs = 0.0;
 
     if (!wasCancelled && rc == 0) {
+        const auto extStart = std::chrono::steady_clock::now();
         segCount = static_cast<int32_t>(whisper_full_n_segments(ctxSnapshot));
         std::ostringstream oss;
         for (int32_t i = 0; i < segCount; ++i) {
@@ -275,6 +315,8 @@ TranscribeResultCode WhisperEngine::transcribe(
         if (langStr != nullptr) {
             detectedLang = langStr;
         }
+        const auto extEnd = std::chrono::steady_clock::now();
+        extractMs = std::chrono::duration_cast<std::chrono::microseconds>(extEnd - extStart).count() / 1000.0;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -315,6 +357,13 @@ TranscribeResultCode WhisperEngine::transcribe(
     lastTranscript_.segmentCount = segCount;
     lastTranscript_.maxNoSpeechProb = maxNoSpeech;
     lastTranscript_.inferenceDurationMs = durationMs;
+    lastTranscript_.melMs = stageTimings.melMs;
+    lastTranscript_.encodeMs = stageTimings.encodeMs;
+    lastTranscript_.decodeMs = stageTimings.decodeMs;
+    lastTranscript_.batchdMs = stageTimings.batchdMs;
+    lastTranscript_.promptMs = stageTimings.promptMs;
+    lastTranscript_.sampleMs = stageTimings.sampleMs;
+    lastTranscript_.extractMs = extractMs;
     status_ = NativeStatus::ModelReady;
     lastError_.clear();
     return lastTranscript_.code;

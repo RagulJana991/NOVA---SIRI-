@@ -306,6 +306,48 @@ Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastInferenceDur
     return static_cast<jlong>(g_engine->lastTranscript().inferenceDurationMs);
 }
 
+JNIEXPORT jdouble JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastMelMs(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    return g_engine ? g_engine->lastTranscript().melMs : 0.0;
+}
+
+JNIEXPORT jdouble JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastEncodeMs(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    return g_engine ? g_engine->lastTranscript().encodeMs : 0.0;
+}
+
+JNIEXPORT jdouble JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastDecodeMs(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    return g_engine ? g_engine->lastTranscript().decodeMs : 0.0;
+}
+
+JNIEXPORT jdouble JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastBatchdMs(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    return g_engine ? g_engine->lastTranscript().batchdMs : 0.0;
+}
+
+JNIEXPORT jdouble JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastPromptMs(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    return g_engine ? g_engine->lastTranscript().promptMs : 0.0;
+}
+
+JNIEXPORT jdouble JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastSampleMs(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    return g_engine ? g_engine->lastTranscript().sampleMs : 0.0;
+}
+
+JNIEXPORT jdouble JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetLastExtractMs(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    return g_engine ? g_engine->lastTranscript().extractMs : 0.0;
+}
+
 JNIEXPORT void JNICALL
 Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeClearLastTranscript(
         JNIEnv* /*env*/,

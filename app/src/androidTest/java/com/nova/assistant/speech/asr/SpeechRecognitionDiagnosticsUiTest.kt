@@ -81,6 +81,10 @@ class SpeechRecognitionDiagnosticsUiTest {
         composeTestRule.onNodeWithText("Clear Transcript").assertIsDisplayed()
 
         composeTestRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("CPU THREAD BENCHMARK"))
+        composeTestRule.onNodeWithText("CPU THREAD BENCHMARK").assertIsDisplayed()
+
+        composeTestRule.onNode(hasScrollAction())
             .performScrollToNode(hasText("OFFLINE MODEL MANAGEMENT"))
         composeTestRule.onNodeWithText("OFFLINE MODEL MANAGEMENT").assertIsDisplayed()
         assertTrue(

@@ -115,6 +115,13 @@ class OfflineTranscriptionTest {
         override fun getLastMaxNoSpeechProb(): Float = noSpeechProb
         override fun getInferenceProgress(): Int = -1
         override fun getLastInferenceDurationMs(): Long = inferenceMs
+        override fun getLastMelMs(): Double = 0.0
+        override fun getLastEncodeMs(): Double = 0.0
+        override fun getLastDecodeMs(): Double = 0.0
+        override fun getLastBatchdMs(): Double = 0.0
+        override fun getLastPromptMs(): Double = 0.0
+        override fun getLastSampleMs(): Double = 0.0
+        override fun getLastExtractMs(): Double = 0.0
         override fun clearLastTranscript() { clearCalls += 1 }
         override fun requestCancel() { cancelCalls += 1 }
         override fun getLastError(): String = errMsg

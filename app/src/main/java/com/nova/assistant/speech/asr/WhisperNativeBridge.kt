@@ -29,6 +29,13 @@ interface WhisperNativeGateway {
     fun getLastMaxNoSpeechProb(): Float
     fun getInferenceProgress(): Int
     fun getLastInferenceDurationMs(): Long
+    fun getLastMelMs(): Double
+    fun getLastEncodeMs(): Double
+    fun getLastDecodeMs(): Double
+    fun getLastBatchdMs(): Double
+    fun getLastPromptMs(): Double
+    fun getLastSampleMs(): Double
+    fun getLastExtractMs(): Double
     fun clearLastTranscript()
     fun requestCancel()
     fun getLastError(): String
@@ -152,6 +159,14 @@ object WhisperNativeBridge : WhisperNativeGateway {
     override fun getLastInferenceDurationMs(): Long =
         if (libraryLoaded) nativeGetLastInferenceDurationMs() else 0L
 
+    override fun getLastMelMs(): Double = if (libraryLoaded) nativeGetLastMelMs() else 0.0
+    override fun getLastEncodeMs(): Double = if (libraryLoaded) nativeGetLastEncodeMs() else 0.0
+    override fun getLastDecodeMs(): Double = if (libraryLoaded) nativeGetLastDecodeMs() else 0.0
+    override fun getLastBatchdMs(): Double = if (libraryLoaded) nativeGetLastBatchdMs() else 0.0
+    override fun getLastPromptMs(): Double = if (libraryLoaded) nativeGetLastPromptMs() else 0.0
+    override fun getLastSampleMs(): Double = if (libraryLoaded) nativeGetLastSampleMs() else 0.0
+    override fun getLastExtractMs(): Double = if (libraryLoaded) nativeGetLastExtractMs() else 0.0
+
     override fun clearLastTranscript() {
         if (libraryLoaded) nativeClearLastTranscript()
     }
@@ -196,6 +211,13 @@ object WhisperNativeBridge : WhisperNativeGateway {
     private external fun nativeGetLastMaxNoSpeechProb(): Float
     private external fun nativeGetInferenceProgress(): Int
     private external fun nativeGetLastInferenceDurationMs(): Long
+    private external fun nativeGetLastMelMs(): Double
+    private external fun nativeGetLastEncodeMs(): Double
+    private external fun nativeGetLastDecodeMs(): Double
+    private external fun nativeGetLastBatchdMs(): Double
+    private external fun nativeGetLastPromptMs(): Double
+    private external fun nativeGetLastSampleMs(): Double
+    private external fun nativeGetLastExtractMs(): Double
     private external fun nativeClearLastTranscript()
     private external fun nativeRequestCancel()
     private external fun nativeGetLastError(): String

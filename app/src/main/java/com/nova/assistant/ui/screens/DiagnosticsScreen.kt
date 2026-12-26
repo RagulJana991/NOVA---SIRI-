@@ -48,7 +48,8 @@ fun DiagnosticsScreen(
     onRefreshClick: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenAudioDiagnosticsClick: () -> Unit = {},
-    onOpenVoiceDiagnosticsClick: () -> Unit = {}
+    onOpenVoiceDiagnosticsClick: () -> Unit = {},
+    onOpenAsrDiagnosticsClick: () -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -160,6 +161,41 @@ fun DiagnosticsScreen(
                         DiagnosticBadge(
                             text = "OFFLINE TTS >",
                             tone = BadgeTone.BLUE
+                        )
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    onClick = onOpenAsrDiagnosticsClick,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = NovaPalette.Surface,
+                    border = BorderStroke(1.dp, NovaPalette.Cyan.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Speech Recognition Diagnostics",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = NovaPalette.TextPrimary
+                            )
+                            Text(
+                                text = "whisper.cpp native CPU backend, JNI & alignment status",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NovaPalette.TextSecondary
+                            )
+                        }
+                        DiagnosticBadge(
+                            text = "NATIVE ASR >",
+                            tone = BadgeTone.CYAN
                         )
                     }
                 }
@@ -307,7 +343,7 @@ fun DiagnosticsScreen(
                             color = NovaPalette.Cyan
                         )
                         Text(
-                            text = "Live on-device diagnostics only. No serial numbers, IMEI, Android ID, network permissions, contacts, calls, or SMS are active in Phase 1C. Foreground mic and offline TTS run only when explicitly started.",
+                            text = "Live on-device diagnostics only. No serial numbers, IMEI, Android ID, network permissions, contacts, calls, or SMS are active in Phase 1D.1. Native whisper.cpp loads on demand with no model import or transcription yet.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NovaPalette.TextSecondary
                         )

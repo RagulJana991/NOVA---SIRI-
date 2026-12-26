@@ -1,0 +1,145 @@
+package com.nova.assistant.speech.asr
+
+/**
+ * Testable gateway abstracting the native whisper.cpp JNI bridge.
+ */
+interface WhisperNativeGateway {
+    fun loadLibrary(): Boolean
+    fun isLibraryLoaded(): Boolean
+    fun initialize(defaultThreads: Int): Boolean
+    fun getStatusCode(): Int
+    fun getWhisperVersion(): String
+    fun getPinnedRevision(): String
+    fun getBackendInfo(): String
+    fun getCpuFeatures(): String
+    fun getSystemInfo(): String
+    fun setThreadCount(threadCount: Int): Boolean
+    fun getConfiguredThreads(): Int
+    fun loadModel(modelPath: String): Boolean
+    fun unloadModel()
+    fun requestCancel()
+    fun getLastError(): String
+    fun release()
+}
+
+/**
+ * Real JNI bridge backed by libnova_whisper.so.
+ *
+ * R8 note: keep rules in app/src/main/keepRules/rules.keep preserve this class
+ * and all native method signatures.
+ *
+ * Important: [release] frees any native WhisperEngine instance and model context,
+ * but Android's dynamic linker does not unload the shared library (.so) from process memory.
+ */
+object WhisperNativeBridge : WhisperNativeGateway {
+
+    @Volatile
+    private var libraryLoaded: Boolean = false
+
+    @Volatile
+    private var loadAttemptFailed: Boolean = false
+
+    override fun loadLibrary(): Boolean {
+        if (libraryLoaded) return true
+        return synchronized(this) {
+            if (libraryLoaded) return@synchronized true
+            try {
+                System.loadLibrary(WhisperConfig.NATIVE_LIB_NAME)
+                libraryLoaded = true
+                loadAttemptFailed = false
+                true
+            } catch (_: UnsatisfiedLinkError) {
+                libraryLoaded = false
+                loadAttemptFailed = true
+                false
+            } catch (_: SecurityException) {
+                libraryLoaded = false
+                loadAttemptFailed = true
+                false
+            }
+        }
+    }
+
+    override fun isLibraryLoaded(): Boolean = libraryLoaded
+
+    override fun initialize(defaultThreads: Int): Boolean {
+        if (!loadLibrary()) return false
+        return nativeInitialize(defaultThreads)
+    }
+
+    override fun getStatusCode(): Int {
+        if (!libraryLoaded) return STATUS_NOT_INITIALIZED
+        return nativeGetStatusCode()
+    }
+
+    override fun getWhisperVersion(): String =
+        if (libraryLoaded) nativeGetWhisperVersion() else "Unavailable"
+
+    override fun getPinnedRevision(): String =
+        if (libraryLoaded) nativeGetPinnedRevision()
+        else "${WhisperConfig.PINNED_TAG} (${WhisperConfig.PINNED_COMMIT_SHORT})"
+
+    override fun getBackendInfo(): String =
+        if (libraryLoaded) nativeGetBackendInfo() else WhisperConfig.CPU_BACKEND_LABEL
+
+    override fun getCpuFeatures(): String =
+        if (libraryLoaded) nativeGetCpuFeatures() else "Unavailable"
+
+    override fun getSystemInfo(): String =
+        if (libraryLoaded) nativeGetSystemInfo() else "Unavailable"
+
+    override fun setThreadCount(threadCount: Int): Boolean =
+        libraryLoaded && nativeSetThreadCount(threadCount)
+
+    override fun getConfiguredThreads(): Int =
+        if (libraryLoaded) nativeGetConfiguredThreads() else 0
+
+    override fun loadModel(modelPath: String): Boolean =
+        libraryLoaded && nativeLoadModel(modelPath)
+
+    override fun unloadModel() {
+        if (libraryLoaded) nativeUnloadModel()
+    }
+
+    override fun requestCancel() {
+        if (libraryLoaded) nativeRequestCancel()
+    }
+
+    override fun getLastError(): String = when {
+        libraryLoaded -> nativeGetLastError()
+        loadAttemptFailed -> "Failed to load lib${WhisperConfig.NATIVE_LIB_NAME}.so"
+        else -> ""
+    }
+
+    override fun release() {
+        if (libraryLoaded) {
+            nativeRelease()
+        }
+    }
+
+    // Native entry points — names must stay aligned with nova_whisper_jni.cpp.
+    private external fun nativeInitialize(defaultThreads: Int): Boolean
+    private external fun nativeGetStatusCode(): Int
+    private external fun nativeGetWhisperVersion(): String
+    private external fun nativeGetPinnedRevision(): String
+    private external fun nativeGetBackendInfo(): String
+    private external fun nativeGetCpuFeatures(): String
+    private external fun nativeGetSystemInfo(): String
+    private external fun nativeSetThreadCount(threadCount: Int): Boolean
+    private external fun nativeGetConfiguredThreads(): Int
+    private external fun nativeLoadModel(modelPath: String): Boolean
+    private external fun nativeUnloadModel()
+    private external fun nativeRequestCancel()
+    private external fun nativeGetLastError(): String
+    private external fun nativeRelease()
+
+    const val STATUS_NOT_INITIALIZED = 0
+    const val STATUS_NATIVE_READY = 1
+    const val STATUS_MODEL_MISSING = 2
+    const val STATUS_MODEL_LOADING = 3
+    const val STATUS_MODEL_READY = 4
+    const val STATUS_TRANSCRIBING = 5
+    const val STATUS_CANCELLED = 6
+    const val STATUS_ERROR = 7
+    const val STATUS_RELEASED = 8
+}

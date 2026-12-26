@@ -32,6 +32,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nova.assistant.diagnostics.AndroidDiagnosticsProvider
 import com.nova.assistant.diagnostics.DiagnosticsViewModel
+import com.nova.assistant.speech.asr.AndroidWhisperDiagnosticsProvider
+import com.nova.assistant.speech.asr.WhisperDiagnosticsViewModel
+import com.nova.assistant.speech.asr.WhisperNativeBridge
 import com.nova.assistant.speech.audio.AndroidAudioCaptureEngine
 import com.nova.assistant.speech.audio.AudioCaptureViewModel
 import com.nova.assistant.speech.audio.AudioStopReason
@@ -41,13 +44,15 @@ import com.nova.assistant.speech.tts.AndroidTextToSpeechEngine
 import com.nova.assistant.speech.tts.SpeechOutputViewModel
 import com.nova.assistant.ui.screens.AudioDiagnosticsScreen
 import com.nova.assistant.ui.screens.DiagnosticsScreen
+import com.nova.assistant.ui.screens.SpeechRecognitionDiagnosticsScreen
 import com.nova.assistant.ui.screens.VoiceDiagnosticsScreen
 import com.nova.assistant.ui.theme.NovaTheme
 
 private enum class NovaRoute {
     DIAGNOSTICS,
     AUDIO_DIAGNOSTICS,
-    VOICE_DIAGNOSTICS
+    VOICE_DIAGNOSTICS,
+    ASR_DIAGNOSTICS
 }
 
 class MainActivity : ComponentActivity() {
@@ -77,6 +82,13 @@ class MainActivity : ComponentActivity() {
             stopMicrophoneAndClear = {
                 audioCaptureViewModel.stopCapture(AudioStopReason.USER_STOP)
             }
+        )
+    }
+
+    private val whisperDiagnosticsViewModel: WhisperDiagnosticsViewModel by viewModels {
+        WhisperDiagnosticsViewModel.Factory(
+            nativeBridge = WhisperNativeBridge,
+            diagnosticsProvider = AndroidWhisperDiagnosticsProvider(applicationContext)
         )
     }
 
@@ -177,6 +189,13 @@ class MainActivity : ComponentActivity() {
                                 audioCaptureViewModel.onScreenLeft()
                                 audioCoordinator.releaseListening("Left audio screen")
                                 currentRoute = NovaRoute.VOICE_DIAGNOSTICS
+                            },
+                            onOpenAsrDiagnosticsClick = {
+                                audioCaptureViewModel.onScreenLeft()
+                                audioCoordinator.releaseListening("Left audio screen")
+                                speechOutputViewModel.stopSpeaking()
+                                whisperDiagnosticsViewModel.refreshDiagnostics()
+                                currentRoute = NovaRoute.ASR_DIAGNOSTICS
                             }
                         )
                     }
@@ -262,6 +281,25 @@ class MainActivity : ComponentActivity() {
                             onStartBenchmarkClick = speechOutputViewModel::startWarmBenchmark,
                             onStopBenchmarkClick = speechOutputViewModel::stopBenchmark,
                             onSetAirplaneVerification = speechOutputViewModel::setAirplaneModeVerification
+                        )
+                    }
+
+                    NovaRoute.ASR_DIAGNOSTICS -> {
+                        val asrState by whisperDiagnosticsViewModel.uiState.collectAsStateWithLifecycle()
+
+                        val handleBack = {
+                            diagnosticsViewModel.refreshDiagnostics()
+                            currentRoute = NovaRoute.DIAGNOSTICS
+                        }
+
+                        BackHandler(onBack = handleBack)
+
+                        SpeechRecognitionDiagnosticsScreen(
+                            uiState = asrState,
+                            onBackClick = handleBack,
+                            onInitializeClick = whisperDiagnosticsViewModel::initializeNative,
+                            onRefreshClick = whisperDiagnosticsViewModel::refreshDiagnostics,
+                            onReleaseClick = whisperDiagnosticsViewModel::releaseNative
                         )
                     }
                 }

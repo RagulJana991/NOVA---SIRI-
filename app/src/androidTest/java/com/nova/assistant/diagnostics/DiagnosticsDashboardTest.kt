@@ -26,6 +26,7 @@ class DiagnosticsDashboardTest {
         var refreshCalls = 0
         var audioScreenOpened = 0
         var voiceScreenOpened = 0
+        var asrScreenOpened = 0
 
         val state = DiagnosticsUiState(
             appVersionName = "0.2.0-phase1b",
@@ -62,7 +63,8 @@ class DiagnosticsDashboardTest {
                     uiState = state,
                     onRefreshClick = { refreshCalls += 1 },
                     onOpenAudioDiagnosticsClick = { audioScreenOpened += 1 },
-                    onOpenVoiceDiagnosticsClick = { voiceScreenOpened += 1 }
+                    onOpenVoiceDiagnosticsClick = { voiceScreenOpened += 1 },
+                    onOpenAsrDiagnosticsClick = { asrScreenOpened += 1 }
                 )
             }
         }
@@ -82,6 +84,12 @@ class DiagnosticsDashboardTest {
         // Open Voice Diagnostics navigation control works.
         composeTestRule.onNodeWithText("Voice Diagnostics").assertIsDisplayed().performClick()
         assertEquals(1, voiceScreenOpened)
+
+        // Open Speech Recognition Diagnostics navigation control works.
+        composeTestRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Speech Recognition Diagnostics"))
+        composeTestRule.onNodeWithText("Speech Recognition Diagnostics").assertIsDisplayed().performClick()
+        assertEquals(1, asrScreenOpened)
 
         // Scroll to Power & Thermal section.
         composeTestRule.onNode(hasScrollAction())

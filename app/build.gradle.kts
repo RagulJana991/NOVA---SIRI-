@@ -13,11 +13,34 @@ android {
         applicationId = "com.nova.assistant"
         minSdk = 28
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.3.0-phase1c"
+        versionCode = 5
+        versionName = "0.4.0-phase1d1"
+
+        ndk {
+            // Initial target for physical pilot device (vivo V2538)
+            abiFilters += "arm64-v8a"
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                )
+            }
+        }
 
         buildConfigField("boolean", "ENABLE_PROFILING_CONTROLS", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    ndkVersion = "30.0.16248370"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "4.4.5"
+        }
     }
 
     buildTypes {

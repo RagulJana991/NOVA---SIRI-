@@ -42,7 +42,8 @@ google-services.json
 *.secret
 
 # Local AI model weights and voice assets
-models/
+/models/
+/third_party/**/models/
 *.gguf
 *.ggml
 *.onnx

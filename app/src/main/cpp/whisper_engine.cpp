@@ -24,7 +24,7 @@ namespace {
 #define NOVA_WHISPER_PINNED_COMMIT "unknown"
 #endif
 
-// Privacy boundary: suppress whisper.cpp internal stdout/stderr logging of future content.
+// Privacy boundary: suppress whisper.cpp internal stdout/stderr logging.
 void silentLogCallback(ggml_log_level /*level*/, const char* /*text*/, void* /*user_data*/) {
 }
 
@@ -47,11 +47,9 @@ int32_t WhisperEngine::clampThreads(int32_t requested) {
 bool WhisperEngine::initialize(int32_t defaultThreads) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (initialized_ && !released_) {
-        // Idempotent repeated initialization preserves valid state.
         return true;
     }
 
-    // Silence whisper/ggml internal logs to protect privacy and avoid noisy stderr.
     whisper_log_set(&silentLogCallback, nullptr);
 
     const char* version = whisper_version();
@@ -64,8 +62,9 @@ bool WhisperEngine::initialize(int32_t defaultThreads) {
     configuredThreads_ = clampThreads(defaultThreads);
     cancelRequested_.store(false);
     released_ = false;
+    releaseRequestedDuringLoad_ = false;
     initialized_ = true;
-    status_ = NativeStatus::NativeReady;
+    status_ = (ctx_ != nullptr) ? NativeStatus::ModelReady : NativeStatus::NativeReady;
     lastError_.clear();
     return true;
 }
@@ -86,27 +85,77 @@ bool WhisperEngine::setThreadCount(int32_t threadCount) {
 }
 
 bool WhisperEngine::loadModel(const std::string& modelPath) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!initialized_ || released_) {
+            lastError_ = "Cannot load model before native initialization.";
+            return false;
+        }
+        if (loading_) {
+            lastError_ = "Model load is already in progress.";
+            return false;
+        }
+        if (ctx_ != nullptr) {
+            lastError_ = "A Whisper model context is already loaded. Unload it first.";
+            return false;
+        }
+        if (modelPath.empty()) {
+            status_ = NativeStatus::ModelMissing;
+            lastError_ = "No verified model path provided.";
+            return false;
+        }
+        loading_ = true;
+        releaseRequestedDuringLoad_ = false;
+        status_ = NativeStatus::ModelLoading;
+        lastError_.clear();
+    }
+
+    // Load outside mutex so snapshot()/release() cannot deadlock during disk I/O.
+    whisper_context_params cparams = whisper_context_default_params();
+    cparams.use_gpu = false;
+    cparams.flash_attn = false;
+    whisper_context* newCtx = whisper_init_from_file_with_params(modelPath.c_str(), cparams);
+
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!initialized_ || released_) {
-        lastError_ = "Cannot load model before native initialization.";
+    loading_ = false;
+
+    if (releaseRequestedDuringLoad_ || released_) {
+        if (newCtx != nullptr) {
+            whisper_free(newCtx);
+        }
+        releaseRequestedDuringLoad_ = false;
+        status_ = NativeStatus::Released;
+        lastError_ = "Model load aborted because native engine was released.";
         return false;
     }
-    if (modelPath.empty()) {
-        status_ = NativeStatus::ModelMissing;
-        lastError_ = "No model path provided (model import deferred to Phase 1D.2).";
+
+    if (newCtx == nullptr) {
+        status_ = NativeStatus::Error;
+        lastError_ = "whisper_init_from_file_with_params failed to load model.";
         return false;
     }
-    // Phase 1D.1 intentionally does not perform model importing or loading.
-    status_ = NativeStatus::ModelMissing;
-    lastError_ = "Model loading is disabled in Phase 1D.1 native foundation.";
-    return false;
+
+    ctx_ = newCtx;
+    isMultilingual_ = (whisper_is_multilingual(ctx_) != 0);
+    const char* readableType = whisper_model_type_readable(ctx_);
+    modelType_ = (readableType != nullptr && readableType[0] != '\0') ? readableType : "unknown";
+    modelVocabSize_ = static_cast<int32_t>(whisper_model_n_vocab(ctx_));
+    modelAudioCtx_ = static_cast<int32_t>(whisper_model_n_audio_ctx(ctx_));
+    status_ = NativeStatus::ModelReady;
+    lastError_.clear();
+    return true;
 }
 
 void WhisperEngine::unloadModel() {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (loading_) {
+        lastError_ = "Cannot unload model while loading is in progress.";
+        return;
+    }
     freeContextLocked();
     if (initialized_ && !released_) {
         status_ = NativeStatus::NativeReady;
+        lastError_.clear();
     }
 }
 
@@ -116,6 +165,9 @@ void WhisperEngine::requestCancel() {
 
 void WhisperEngine::release() {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (loading_) {
+        releaseRequestedDuringLoad_ = true;
+    }
     if (released_ && ctx_ == nullptr) {
         return;  // Idempotent cleanup.
     }
@@ -132,6 +184,10 @@ void WhisperEngine::freeContextLocked() {
         whisper_free(ctx_);
         ctx_ = nullptr;
     }
+    isMultilingual_ = false;
+    modelVocabSize_ = 0;
+    modelAudioCtx_ = 0;
+    modelType_.clear();
 }
 
 NativeInfoSnapshot WhisperEngine::snapshot() const {
@@ -139,13 +195,17 @@ NativeInfoSnapshot WhisperEngine::snapshot() const {
     NativeInfoSnapshot snap;
     snap.initialized = initialized_;
     snap.modelLoaded = (ctx_ != nullptr);
+    snap.isMultilingual = isMultilingual_;
     snap.status = status_;
     snap.configuredThreads = configuredThreads_;
+    snap.modelVocabSize = modelVocabSize_;
+    snap.modelAudioCtx = modelAudioCtx_;
     snap.whisperVersion = whisperVersion_;
     snap.pinnedRevision = pinnedRevision_;
     snap.backendName = backendName_;
     snap.cpuFeatures = cpuFeatures_;
     snap.systemInfo = systemInfo_;
+    snap.modelType = modelType_;
     snap.lastError = lastError_;
     return snap;
 }

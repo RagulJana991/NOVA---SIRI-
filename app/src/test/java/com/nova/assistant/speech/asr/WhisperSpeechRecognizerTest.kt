@@ -94,6 +94,12 @@ class WhisperSpeechRecognizerTest {
             unloadCalls += 1
         }
 
+        override fun isModelLoaded(): Boolean = false
+        override fun isMultilingual(): Boolean = false
+        override fun getModelType(): String = "Not loaded"
+        override fun getModelVocabSize(): Int = 0
+        override fun getModelAudioCtx(): Int = 0
+
         override fun requestCancel() = Unit
         override fun getLastError(): String = lastErrorMsg
 

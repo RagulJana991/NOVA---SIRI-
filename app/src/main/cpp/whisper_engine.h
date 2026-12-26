@@ -29,24 +29,30 @@ enum class NativeStatus : int32_t {
 struct NativeInfoSnapshot {
     bool initialized = false;
     bool modelLoaded = false;
+    bool isMultilingual = false;
     NativeStatus status = NativeStatus::NotInitialized;
     int32_t configuredThreads = 4;
+    int32_t modelVocabSize = 0;
+    int32_t modelAudioCtx = 0;
     std::string whisperVersion;
     std::string pinnedRevision;
     std::string backendName;
     std::string cpuFeatures;
     std::string systemInfo;
+    std::string modelType;
     std::string lastError;
 };
 
 /**
  * Thread-safe, leak-free wrapper around the pinned whisper.cpp C API.
  *
- * Phase 1D.1 scope:
+ * Phase 1D.2 scope:
  * - Native initialization, metadata/CPU-feature reporting, and idempotent cleanup.
- * - Model load/unload, thread config, and cancellation hooks prepared for Phase 1D.2+.
+ * - Real CPU-only model loading (whisper_init_from_file_with_params), model info
+ *   (multilingual, readable type, vocab, audio ctx), and safe unload (whisper_free).
+ * - Duplicate load prevention & concurrent unload/release protection.
  * - Never returns fabricated transcription results.
- * - Never logs audio or transcript text.
+ * - Never logs audio, paths with private content, or transcript text.
  */
 class WhisperEngine {
 public:
@@ -62,7 +68,8 @@ public:
     // Configures worker thread count for future inference calls (clamped to [1, 16]).
     bool setThreadCount(int32_t threadCount);
 
-    // Prepared hook for Phase 1D.2. Returns false until model import is implemented.
+    // Loads a verified GGML model file using CPU backend (use_gpu = false).
+    // Safe against concurrent calls and duplicate loads.
     bool loadModel(const std::string& modelPath);
 
     // Frees loaded whisper_context if present without unloading the shared library.
@@ -84,7 +91,12 @@ private:
     mutable std::mutex mutex_;
     whisper_context* ctx_ = nullptr;
     bool initialized_ = false;
+    bool loading_ = false;
     bool released_ = false;
+    bool releaseRequestedDuringLoad_ = false;
+    bool isMultilingual_ = false;
+    int32_t modelVocabSize_ = 0;
+    int32_t modelAudioCtx_ = 0;
     std::atomic<bool> cancelRequested_{false};
     NativeStatus status_ = NativeStatus::NotInitialized;
     int32_t configuredThreads_ = 4;
@@ -93,6 +105,7 @@ private:
     std::string backendName_;
     std::string cpuFeatures_;
     std::string systemInfo_;
+    std::string modelType_;
     std::string lastError_;
 };
 

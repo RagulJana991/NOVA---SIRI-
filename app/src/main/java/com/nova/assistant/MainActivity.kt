@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -32,6 +33,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nova.assistant.diagnostics.AndroidDiagnosticsProvider
 import com.nova.assistant.diagnostics.DiagnosticsViewModel
+import com.nova.assistant.models.AndroidModelMemoryProvider
+import com.nova.assistant.models.FileModelStorage
+import com.nova.assistant.models.ModelImporter
+import com.nova.assistant.models.ModelManagementViewModel
 import com.nova.assistant.speech.asr.AndroidWhisperDiagnosticsProvider
 import com.nova.assistant.speech.asr.WhisperDiagnosticsViewModel
 import com.nova.assistant.speech.asr.WhisperNativeBridge
@@ -89,6 +94,17 @@ class MainActivity : ComponentActivity() {
         WhisperDiagnosticsViewModel.Factory(
             nativeBridge = WhisperNativeBridge,
             diagnosticsProvider = AndroidWhisperDiagnosticsProvider(applicationContext)
+        )
+    }
+
+    private val modelManagementViewModel: ModelManagementViewModel by viewModels {
+        val storage = FileModelStorage.createAppPrivate(applicationContext)
+        ModelManagementViewModel.Factory(
+            storage = storage,
+            importer = ModelImporter(storage),
+            nativeBridge = WhisperNativeBridge,
+            recognizer = whisperDiagnosticsViewModel.recognizer,
+            memoryProvider = AndroidModelMemoryProvider(applicationContext)
         )
     }
 
@@ -286,6 +302,19 @@ class MainActivity : ComponentActivity() {
 
                     NovaRoute.ASR_DIAGNOSTICS -> {
                         val asrState by whisperDiagnosticsViewModel.uiState.collectAsStateWithLifecycle()
+                        val modelState by modelManagementViewModel.uiState.collectAsStateWithLifecycle()
+
+                        val modelPickerLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.OpenDocument()
+                        ) { uri ->
+                            if (uri != null) {
+                                val sizeBytes = queryDocumentSize(uri)
+                                modelManagementViewModel.startImport(
+                                    openStream = { contentResolver.openInputStream(uri) },
+                                    reportedSizeBytes = sizeBytes
+                                )
+                            }
+                        }
 
                         val handleBack = {
                             diagnosticsViewModel.refreshDiagnostics()
@@ -296,10 +325,31 @@ class MainActivity : ComponentActivity() {
 
                         SpeechRecognitionDiagnosticsScreen(
                             uiState = asrState,
+                            modelState = modelState,
                             onBackClick = handleBack,
-                            onInitializeClick = whisperDiagnosticsViewModel::initializeNative,
-                            onRefreshClick = whisperDiagnosticsViewModel::refreshDiagnostics,
-                            onReleaseClick = whisperDiagnosticsViewModel::releaseNative
+                            onInitializeClick = {
+                                whisperDiagnosticsViewModel.initializeNative()
+                                modelManagementViewModel.refreshDiagnostics()
+                            },
+                            onRefreshClick = {
+                                whisperDiagnosticsViewModel.refreshDiagnostics()
+                                modelManagementViewModel.refreshDiagnostics()
+                            },
+                            onReleaseClick = {
+                                whisperDiagnosticsViewModel.releaseNative()
+                                modelManagementViewModel.refreshDiagnostics()
+                            },
+                            onImportModelClick = {
+                                modelPickerLauncher.launch(arrayOf("*/*"))
+                            },
+                            onCancelImportClick = modelManagementViewModel::cancelActiveImport,
+                            onVerifyModelClick = modelManagementViewModel::verifyInstalledModel,
+                            onLoadModelClick = modelManagementViewModel::loadModel,
+                            onUnloadModelClick = modelManagementViewModel::unloadModel,
+                            onRunModelCyclesClick = { modelManagementViewModel.runLoadUnloadCycles(5) },
+                            onRequestRemoveModelClick = modelManagementViewModel::requestRemoveConfirmation,
+                            onConfirmRemoveModelClick = modelManagementViewModel::confirmRemoveInstalledModel,
+                            onDismissRemoveModelClick = modelManagementViewModel::dismissRemoveConfirmation
                         )
                     }
                 }
@@ -323,6 +373,19 @@ class MainActivity : ComponentActivity() {
             isGranted = granted,
             shouldShowRationale = rationale
         )
+    }
+
+    private fun queryDocumentSize(uri: Uri): Long? = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (idx >= 0 && !cursor.isNull(idx)) cursor.getLong(idx) else null
+            } else {
+                null
+            }
+        }
+    } catch (_: Throwable) {
+        null
     }
 
     private fun isDeviceLocked(): Boolean {

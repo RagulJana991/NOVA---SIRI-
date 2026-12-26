@@ -17,6 +17,11 @@ interface WhisperNativeGateway {
     fun getConfiguredThreads(): Int
     fun loadModel(modelPath: String): Boolean
     fun unloadModel()
+    fun isModelLoaded(): Boolean
+    fun isMultilingual(): Boolean
+    fun getModelType(): String
+    fun getModelVocabSize(): Int
+    fun getModelAudioCtx(): Int
     fun requestCancel()
     fun getLastError(): String
     fun release()
@@ -101,6 +106,21 @@ object WhisperNativeBridge : WhisperNativeGateway {
         if (libraryLoaded) nativeUnloadModel()
     }
 
+    override fun isModelLoaded(): Boolean =
+        libraryLoaded && nativeIsModelLoaded()
+
+    override fun isMultilingual(): Boolean =
+        libraryLoaded && nativeIsMultilingual()
+
+    override fun getModelType(): String =
+        if (libraryLoaded) nativeGetModelType() else "Not loaded"
+
+    override fun getModelVocabSize(): Int =
+        if (libraryLoaded) nativeGetModelVocabSize() else 0
+
+    override fun getModelAudioCtx(): Int =
+        if (libraryLoaded) nativeGetModelAudioCtx() else 0
+
     override fun requestCancel() {
         if (libraryLoaded) nativeRequestCancel()
     }
@@ -129,6 +149,11 @@ object WhisperNativeBridge : WhisperNativeGateway {
     private external fun nativeGetConfiguredThreads(): Int
     private external fun nativeLoadModel(modelPath: String): Boolean
     private external fun nativeUnloadModel()
+    private external fun nativeIsModelLoaded(): Boolean
+    private external fun nativeIsMultilingual(): Boolean
+    private external fun nativeGetModelType(): String
+    private external fun nativeGetModelVocabSize(): Int
+    private external fun nativeGetModelAudioCtx(): Int
     private external fun nativeRequestCancel()
     private external fun nativeGetLastError(): String
     private external fun nativeRelease()

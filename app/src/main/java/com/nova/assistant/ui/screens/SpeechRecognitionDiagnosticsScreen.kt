@@ -33,11 +33,13 @@ import com.nova.assistant.speech.asr.WhisperConfig
 import com.nova.assistant.speech.asr.WhisperDiagnosticsUiState
 import com.nova.assistant.speech.asr.WhisperEngineState
 import com.nova.assistant.speech.asr.WhisperMemorySnapshot
+import com.nova.assistant.models.ModelManagementUiState
 import com.nova.assistant.ui.components.BadgeTone
 import com.nova.assistant.ui.components.DiagnosticBadge
 import com.nova.assistant.ui.components.DiagnosticBadgeRow
 import com.nova.assistant.ui.components.DiagnosticRow
 import com.nova.assistant.ui.components.DiagnosticSectionCard
+import com.nova.assistant.ui.components.ModelManagementSectionCard
 import com.nova.assistant.ui.theme.NovaPalette
 import java.util.Locale
 
@@ -48,7 +50,17 @@ fun SpeechRecognitionDiagnosticsScreen(
     onInitializeClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onReleaseClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    modelState: ModelManagementUiState = ModelManagementUiState(),
+    onImportModelClick: () -> Unit = {},
+    onCancelImportClick: () -> Unit = {},
+    onVerifyModelClick: () -> Unit = {},
+    onLoadModelClick: () -> Unit = {},
+    onUnloadModelClick: () -> Unit = {},
+    onRunModelCyclesClick: () -> Unit = {},
+    onRequestRemoveModelClick: () -> Unit = {},
+    onConfirmRemoveModelClick: () -> Unit = {},
+    onDismissRemoveModelClick: () -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -196,6 +208,21 @@ fun SpeechRecognitionDiagnosticsScreen(
                 }
             }
 
+            item(key = "model_management") {
+                ModelManagementSectionCard(
+                    state = modelState,
+                    onImportClick = onImportModelClick,
+                    onCancelImportClick = onCancelImportClick,
+                    onVerifyClick = onVerifyModelClick,
+                    onLoadClick = onLoadModelClick,
+                    onUnloadClick = onUnloadModelClick,
+                    onRunCyclesClick = onRunModelCyclesClick,
+                    onRequestRemoveClick = onRequestRemoveModelClick,
+                    onConfirmRemoveClick = onConfirmRemoveModelClick,
+                    onDismissRemoveClick = onDismissRemoveModelClick
+                )
+            }
+
             item(key = "model_status") {
                 DiagnosticSectionCard(
                     title = "Model Status",
@@ -203,10 +230,8 @@ fun SpeechRecognitionDiagnosticsScreen(
                 ) {
                     DiagnosticBadgeRow(
                         label = "Model Availability",
-                        badgeText = uiState.modelAvailability.label,
-                        tone = when (uiState.modelAvailability) {
-                            ModelAvailabilityStatus.NOT_INSTALLED -> BadgeTone.WARN
-                        }
+                        badgeText = if (modelState.isInstalledOnDisk) "Installed" else uiState.modelAvailability.label,
+                        tone = if (modelState.isInstalledOnDisk) BadgeTone.OK else BadgeTone.WARN
                     )
                     StackedDiagnosticRow(
                         label = "Model Loading Status",

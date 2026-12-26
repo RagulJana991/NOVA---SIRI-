@@ -13,8 +13,8 @@ android {
         applicationId = "com.nova.assistant"
         minSdk = 28
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.2.1-phase1b1"
+        versionCode = 4
+        versionName = "0.3.0-phase1c"
 
         buildConfigField("boolean", "ENABLE_PROFILING_CONTROLS", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

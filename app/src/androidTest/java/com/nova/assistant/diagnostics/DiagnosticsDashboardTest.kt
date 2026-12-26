@@ -25,6 +25,7 @@ class DiagnosticsDashboardTest {
     fun dashboardRendersHeaderRefreshesAndScrollsToAllLowerSections() {
         var refreshCalls = 0
         var audioScreenOpened = 0
+        var voiceScreenOpened = 0
 
         val state = DiagnosticsUiState(
             appVersionName = "0.2.0-phase1b",
@@ -60,7 +61,8 @@ class DiagnosticsDashboardTest {
                 DiagnosticsScreen(
                     uiState = state,
                     onRefreshClick = { refreshCalls += 1 },
-                    onOpenAudioDiagnosticsClick = { audioScreenOpened += 1 }
+                    onOpenAudioDiagnosticsClick = { audioScreenOpened += 1 },
+                    onOpenVoiceDiagnosticsClick = { voiceScreenOpened += 1 }
                 )
             }
         }
@@ -76,6 +78,10 @@ class DiagnosticsDashboardTest {
         // Open Audio Diagnostics navigation control works.
         composeTestRule.onNodeWithText("Audio Diagnostics").assertIsDisplayed().performClick()
         assertEquals(1, audioScreenOpened)
+
+        // Open Voice Diagnostics navigation control works.
+        composeTestRule.onNodeWithText("Voice Diagnostics").assertIsDisplayed().performClick()
+        assertEquals(1, voiceScreenOpened)
 
         // Scroll to Power & Thermal section.
         composeTestRule.onNode(hasScrollAction())

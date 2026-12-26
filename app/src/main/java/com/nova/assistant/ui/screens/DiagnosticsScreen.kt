@@ -47,7 +47,8 @@ fun DiagnosticsScreen(
     uiState: DiagnosticsUiState,
     onRefreshClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenAudioDiagnosticsClick: () -> Unit = {}
+    onOpenAudioDiagnosticsClick: () -> Unit = {},
+    onOpenVoiceDiagnosticsClick: () -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -124,6 +125,41 @@ fun DiagnosticsScreen(
                         DiagnosticBadge(
                             text = "LIVE TEST >",
                             tone = BadgeTone.CYAN
+                        )
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    onClick = onOpenVoiceDiagnosticsClick,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = NovaPalette.ElectricBlueSoft.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, NovaPalette.ElectricBlue.copy(alpha = 0.6f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Voice Diagnostics",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = NovaPalette.TextPrimary
+                            )
+                            Text(
+                                text = "Offline Android TTS, voice policy & latency test",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NovaPalette.TextSecondary
+                            )
+                        }
+                        DiagnosticBadge(
+                            text = "OFFLINE TTS >",
+                            tone = BadgeTone.BLUE
                         )
                     }
                 }
@@ -271,7 +307,7 @@ fun DiagnosticsScreen(
                             color = NovaPalette.Cyan
                         )
                         Text(
-                            text = "Live on-device diagnostics only. No serial numbers, IMEI, Android ID, network permissions, contacts, calls, or SMS are active in Phase 1B. Microphone capture operates only on the Audio Diagnostics screen when explicitly started.",
+                            text = "Live on-device diagnostics only. No serial numbers, IMEI, Android ID, network permissions, contacts, calls, or SMS are active in Phase 1C. Foreground mic and offline TTS run only when explicitly started.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NovaPalette.TextSecondary
                         )

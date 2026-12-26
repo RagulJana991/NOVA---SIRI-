@@ -34,16 +34,26 @@ import com.nova.assistant.diagnostics.AndroidDiagnosticsProvider
 import com.nova.assistant.diagnostics.DiagnosticsViewModel
 import com.nova.assistant.speech.audio.AndroidAudioCaptureEngine
 import com.nova.assistant.speech.audio.AudioCaptureViewModel
+import com.nova.assistant.speech.audio.AudioStopReason
+import com.nova.assistant.speech.coordination.AudioCoordinator
+import com.nova.assistant.speech.tts.AndroidAudioFocusController
+import com.nova.assistant.speech.tts.AndroidTextToSpeechEngine
+import com.nova.assistant.speech.tts.SpeechOutputViewModel
 import com.nova.assistant.ui.screens.AudioDiagnosticsScreen
 import com.nova.assistant.ui.screens.DiagnosticsScreen
+import com.nova.assistant.ui.screens.VoiceDiagnosticsScreen
 import com.nova.assistant.ui.theme.NovaTheme
 
 private enum class NovaRoute {
     DIAGNOSTICS,
-    AUDIO_DIAGNOSTICS
+    AUDIO_DIAGNOSTICS,
+    VOICE_DIAGNOSTICS
 }
 
 class MainActivity : ComponentActivity() {
+
+    // Shared mutual-exclusion coordinator preventing simultaneous mic capture and TTS playback.
+    private val audioCoordinator = AudioCoordinator()
 
     private val diagnosticsViewModel: DiagnosticsViewModel by viewModels {
         DiagnosticsViewModel.Factory(
@@ -56,6 +66,17 @@ class MainActivity : ComponentActivity() {
     private val audioCaptureViewModel: AudioCaptureViewModel by viewModels {
         AudioCaptureViewModel.Factory(
             engine = AndroidAudioCaptureEngine.createAndroidEngine(applicationContext)
+        )
+    }
+
+    private val speechOutputViewModel: SpeechOutputViewModel by viewModels {
+        SpeechOutputViewModel.Factory(
+            engine = AndroidTextToSpeechEngine(applicationContext),
+            coordinator = audioCoordinator,
+            focusController = AndroidAudioFocusController(applicationContext),
+            stopMicrophoneAndClear = {
+                audioCaptureViewModel.stopCapture(AudioStopReason.USER_STOP)
+            }
         )
     }
 
@@ -78,26 +99,37 @@ class MainActivity : ComponentActivity() {
                         this@MainActivity,
                         Manifest.permission.RECORD_AUDIO
                     )
-                    audioCaptureViewModel.onPermissionResult(
-                        granted = isGranted,
-                        shouldShowRationale = shouldShowRationale
-                    )
+                    if (isGranted && audioCoordinator.tryAcquireForListening()) {
+                        audioCaptureViewModel.onPermissionResult(
+                            granted = true,
+                            shouldShowRationale = shouldShowRationale
+                        )
+                    } else {
+                        audioCaptureViewModel.onPermissionResult(
+                            granted = false,
+                            shouldShowRationale = shouldShowRationale
+                        )
+                    }
                     diagnosticsViewModel.refreshDiagnostics()
                 }
 
-                // Stop capture & wipe buffers on backgrounding, pause, or lock; sync permission on resume.
+                // Stop mic & TTS on backgrounding, pause, or lock; sync permission on resume (no auto-restart).
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
                             Lifecycle.Event.ON_PAUSE,
                             Lifecycle.Event.ON_STOP -> {
                                 audioCaptureViewModel.onAppBackgrounded()
+                                audioCoordinator.releaseListening("Mic stopped on background")
+                                speechOutputViewModel.onAppBackgroundedOrLocked()
                             }
                             Lifecycle.Event.ON_RESUME -> {
                                 diagnosticsViewModel.refreshDiagnostics()
                                 syncAudioPermissionState()
                                 if (isDeviceLocked()) {
                                     audioCaptureViewModel.onDeviceLocked()
+                                    audioCoordinator.releaseListening("Mic stopped on lock")
+                                    speechOutputViewModel.onAppBackgroundedOrLocked()
                                 }
                             }
                             else -> Unit
@@ -109,6 +141,8 @@ class MainActivity : ComponentActivity() {
                         override fun onReceive(context: Context?, intent: Intent?) {
                             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
                                 audioCaptureViewModel.onDeviceLocked()
+                                audioCoordinator.releaseListening("Mic stopped on screen off")
+                                speechOutputViewModel.onAppBackgroundedOrLocked()
                             }
                         }
                     }
@@ -136,7 +170,13 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState,
                             onRefreshClick = diagnosticsViewModel::refreshDiagnostics,
                             onOpenAudioDiagnosticsClick = {
+                                speechOutputViewModel.stopSpeaking()
                                 currentRoute = NovaRoute.AUDIO_DIAGNOSTICS
+                            },
+                            onOpenVoiceDiagnosticsClick = {
+                                audioCaptureViewModel.onScreenLeft()
+                                audioCoordinator.releaseListening("Left audio screen")
+                                currentRoute = NovaRoute.VOICE_DIAGNOSTICS
                             }
                         )
                     }
@@ -148,6 +188,7 @@ class MainActivity : ComponentActivity() {
 
                         val handleBack = {
                             audioCaptureViewModel.onScreenLeft()
+                            audioCoordinator.releaseListening("Left audio screen")
                             diagnosticsViewModel.refreshDiagnostics()
                             currentRoute = NovaRoute.DIAGNOSTICS
                         }
@@ -167,7 +208,10 @@ class MainActivity : ComponentActivity() {
                                 val granted = hasRecordAudioPermission()
                                 syncAudioPermissionState()
                                 if (granted) {
-                                    audioCaptureViewModel.startCaptureIfAllowed()
+                                    if (audioCoordinator.tryAcquireForListening()) {
+                                        val started = audioCaptureViewModel.startCaptureIfAllowed()
+                                        if (!started) audioCoordinator.releaseListening("Mic start rejected")
+                                    }
                                 } else {
                                     audioCaptureViewModel.markPermissionRequestLaunched()
                                     permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -175,9 +219,11 @@ class MainActivity : ComponentActivity() {
                             },
                             onStopClick = {
                                 audioCaptureViewModel.stopCapture()
+                                audioCoordinator.releaseListening("Mic stopped by user")
                             },
                             onGlobalMicDisabledChange = { disabled ->
                                 audioCaptureViewModel.setGlobalMicDisabled(disabled)
+                                if (disabled) audioCoordinator.releaseListening("Global mic off")
                             },
                             onOpenSettingsClick = {
                                 val intent = Intent(
@@ -186,6 +232,36 @@ class MainActivity : ComponentActivity() {
                                 )
                                 startActivity(intent)
                             }
+                        )
+                    }
+
+                    NovaRoute.VOICE_DIAGNOSTICS -> {
+                        val voiceState by speechOutputViewModel.uiState.collectAsStateWithLifecycle()
+
+                        val handleBack = {
+                            speechOutputViewModel.stopSpeaking()
+                            diagnosticsViewModel.refreshDiagnostics()
+                            currentRoute = NovaRoute.DIAGNOSTICS
+                        }
+
+                        BackHandler(onBack = handleBack)
+
+                        VoiceDiagnosticsScreen(
+                            uiState = voiceState,
+                            onBackClick = handleBack,
+                            onInitializeClick = speechOutputViewModel::initializeEngine,
+                            onVoiceSelected = speechOutputViewModel::selectVoice,
+                            onRateChange = speechOutputViewModel::setSpeechRate,
+                            onPitchChange = speechOutputViewModel::setPitch,
+                            onResetSettingsClick = speechOutputViewModel::resetVoiceSettings,
+                            onSelectUtterance = speechOutputViewModel::selectTestUtterance,
+                            onCustomTextChange = speechOutputViewModel::updateCustomText,
+                            onClearCustomTextClick = speechOutputViewModel::clearCustomText,
+                            onSpeakClick = speechOutputViewModel::speakSelectedOrCustom,
+                            onStopClick = speechOutputViewModel::stopSpeaking,
+                            onStartBenchmarkClick = speechOutputViewModel::startWarmBenchmark,
+                            onStopBenchmarkClick = speechOutputViewModel::stopBenchmark,
+                            onSetAirplaneVerification = speechOutputViewModel::setAirplaneModeVerification
                         )
                     }
                 }

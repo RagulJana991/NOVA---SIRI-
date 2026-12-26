@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -12,6 +13,7 @@ import com.nova.assistant.ui.screens.AudioDiagnosticsScreen
 import com.nova.assistant.ui.theme.NovaTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,7 +83,11 @@ class AudioDiagnosticsUiTest {
         composeTestRule.onNodeWithText("D").assertIsDisplayed().performClick()
         assertEquals(TelemetryDisplayMode.FROZEN_ALL, modeFlow.value)
         composeTestRule.onNodeWithText("LISTENING — MICROPHONE ACTIVE").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Frozen").assertIsDisplayed()
+        composeTestRule.onNodeWithText("D: All telemetry frozen").assertIsDisplayed()
+        assertTrue(
+            "Expected multiple Frozen indicators when telemetry is frozen",
+            composeTestRule.onAllNodesWithText("Frozen", substring = true).fetchSemanticsNodes().size >= 3
+        )
 
         // Scroll to Stop button and verify control remains active even when telemetry is frozen.
         composeTestRule.onNode(hasScrollAction()).performScrollToNode(hasText("Stop"))

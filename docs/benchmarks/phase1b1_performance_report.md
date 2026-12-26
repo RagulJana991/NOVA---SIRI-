@@ -100,19 +100,18 @@ Removed redundant `.distinctUntilChanged()` calls on `StateFlow` (Kotlin `2.2.10
 
 | Metric | Target | Phase 1B Baseline (`debug`) | Phase 1B.1 (`debug`) | Phase 1B.1 (`profileable`) |
 | --- | --- | --- | --- | --- |
-| A — Dashboard idle CPU | `< 3%` | `0.00%` | Pending device | Pending device |
-| B — Audio Diagnostics idle CPU | `< 3%` | `0.00%` | Pending device | Pending device |
-| C — Active capture, A: Full live UI | `< 20%` | `99.05%` (med `99.0%`, peak `103%`) | Pending device | Pending device |
-| C — Active capture, B: Waveform disabled | — | *(not measured)* | Pending device | Pending device |
-| C — Active capture, C: Metrics frozen | — | *(not measured)* | Pending device | Pending device |
-| C — Active capture, D: All telemetry frozen | `< 10%` | *(not measured)* | Pending device | Pending device |
-| Main-thread CPU (active) | — | `68.36%` | Pending device | Pending device |
-| `RenderThread` CPU (active) | — | `18.14%` | Pending device | Pending device |
-| Coroutine worker CPU (active) | — | `3.24%` | Pending device | Pending device |
-| `AudioRecord` thread CPU (active) | — | `0.00%` | Pending device | Pending device |
-| Idle / Active `TOTAL PSS` | — | `101.7 MiB` (idle) | Pending device | Pending device |
-| Recomposition count / alloc rate | — | *(not traced)* | Pending device | Pending device |
-| Frames/s, read errors, dropped samples, stop latency | — | `0` errors | Pending device | Pending device |
+| A — Dashboard idle CPU | `< 3%` | `0.00%` | `0.0%` steady-state (9/10 samples; one `33.3%` startup spike on sample 2, CPU time flat at `0:03.33` for 16 s) | Pending device |
+| B — Audio Diagnostics idle CPU | `< 3%` | `0.00%` | Pending manual nav | Pending device |
+| C — Active capture, A: Full live UI | `< 20%` | `99.05%` (med `99.0%`, peak `103%`) | Pending manual mic start | Pending device |
+| C — Active capture, B: Waveform disabled | — | *(not measured)* | Pending manual mic start | Pending device |
+| C — Active capture, C: Metrics frozen | — | *(not measured)* | Pending manual mic start | Pending device |
+| C — Active capture, D: All telemetry frozen | `< 10%` | *(not measured)* | Pending manual mic start | Pending device |
+| Main-thread CPU (active) | — | `68.36%` | Pending manual mic start | Pending device |
+| `RenderThread` CPU (active) | — | `18.14%` | Pending manual mic start | Pending device |
+| Coroutine worker CPU (active) | — | `3.24%` | Pending manual mic start | Pending device |
+| `AudioRecord` thread CPU (active) | — | `0.00%` | Pending manual mic start | Pending device |
+| Idle / Active `TOTAL PSS` | — | `101.7 MiB` (idle) | `103.6 MiB` (`106,073 kB` idle) | Pending device |
+| Compose instrumentation tests | 3/3 | 2/2 (Phase 1B) | **3/3 PASS (`4.764 s`)** | N/A |
 
 ---
 

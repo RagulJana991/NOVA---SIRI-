@@ -46,7 +46,8 @@ import com.nova.assistant.ui.theme.NovaPalette
 fun DiagnosticsScreen(
     uiState: DiagnosticsUiState,
     onRefreshClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenAudioDiagnosticsClick: () -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -90,6 +91,41 @@ fun DiagnosticsScreen(
                         style = MaterialTheme.typography.titleMedium,
                         color = NovaPalette.TextPrimary
                     )
+                }
+            }
+
+            item {
+                Surface(
+                    onClick = onOpenAudioDiagnosticsClick,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = NovaPalette.CyanSoft.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, NovaPalette.Cyan.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Audio Diagnostics",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = NovaPalette.TextPrimary
+                            )
+                            Text(
+                                text = "Foreground microphone & real-time PCM level test",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NovaPalette.TextSecondary
+                            )
+                        }
+                        DiagnosticBadge(
+                            text = "LIVE TEST >",
+                            tone = BadgeTone.CYAN
+                        )
+                    }
                 }
             }
 
@@ -235,7 +271,7 @@ fun DiagnosticsScreen(
                             color = NovaPalette.Cyan
                         )
                         Text(
-                            text = "Live on-device diagnostics only. No serial numbers, IMEI, Android ID, network permissions, microphone capture, calls, or SMS are active in Phase 1A.",
+                            text = "Live on-device diagnostics only. No serial numbers, IMEI, Android ID, network permissions, contacts, calls, or SMS are active in Phase 1B. Microphone capture operates only on the Audio Diagnostics screen when explicitly started.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NovaPalette.TextSecondary
                         )

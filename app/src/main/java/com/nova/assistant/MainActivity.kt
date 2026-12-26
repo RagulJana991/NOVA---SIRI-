@@ -1,17 +1,47 @@
 package com.nova.assistant
 
+import android.Manifest
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nova.assistant.diagnostics.AndroidDiagnosticsProvider
 import com.nova.assistant.diagnostics.DiagnosticsViewModel
+import com.nova.assistant.speech.audio.AndroidAudioCaptureEngine
+import com.nova.assistant.speech.audio.AudioCaptureViewModel
+import com.nova.assistant.ui.screens.AudioDiagnosticsScreen
 import com.nova.assistant.ui.screens.DiagnosticsScreen
 import com.nova.assistant.ui.theme.NovaTheme
+
+private enum class NovaRoute {
+    DIAGNOSTICS,
+    AUDIO_DIAGNOSTICS
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -23,20 +53,162 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private val audioCaptureViewModel: AudioCaptureViewModel by viewModels {
+        AudioCaptureViewModel.Factory(
+            engine = AndroidAudioCaptureEngine.createAndroidEngine(applicationContext)
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+
         setContent {
             NovaTheme {
-                val uiState by diagnosticsViewModel.uiState.collectAsStateWithLifecycle()
-                DiagnosticsScreen(
-                    uiState = uiState,
-                    onRefreshClick = diagnosticsViewModel::refreshDiagnostics
-                )
+                var currentRoute by rememberSaveable { mutableStateOf(NovaRoute.DIAGNOSTICS) }
+                val lifecycleOwner = LocalLifecycleOwner.current
+
+                val permissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { isGranted ->
+                    val shouldShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+                        this@MainActivity,
+                        Manifest.permission.RECORD_AUDIO
+                    )
+                    audioCaptureViewModel.onPermissionResult(
+                        granted = isGranted,
+                        shouldShowRationale = shouldShowRationale
+                    )
+                    diagnosticsViewModel.refreshDiagnostics()
+                }
+
+                // Stop capture & wipe buffers on backgrounding, pause, or lock; sync permission on resume.
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        when (event) {
+                            Lifecycle.Event.ON_PAUSE,
+                            Lifecycle.Event.ON_STOP -> {
+                                audioCaptureViewModel.onAppBackgrounded()
+                            }
+                            Lifecycle.Event.ON_RESUME -> {
+                                diagnosticsViewModel.refreshDiagnostics()
+                                syncAudioPermissionState()
+                                if (isDeviceLocked()) {
+                                    audioCaptureViewModel.onDeviceLocked()
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+
+                    val screenOffReceiver = object : BroadcastReceiver() {
+                        override fun onReceive(context: Context?, intent: Intent?) {
+                            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                                audioCaptureViewModel.onDeviceLocked()
+                            }
+                        }
+                    }
+                    ContextCompat.registerReceiver(
+                        this@MainActivity,
+                        screenOffReceiver,
+                        IntentFilter(Intent.ACTION_SCREEN_OFF),
+                        ContextCompat.RECEIVER_NOT_EXPORTED
+                    )
+
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                        try {
+                            unregisterReceiver(screenOffReceiver)
+                        } catch (_: IllegalArgumentException) {
+                            // Receiver already unregistered.
+                        }
+                    }
+                }
+
+                when (currentRoute) {
+                    NovaRoute.DIAGNOSTICS -> {
+                        val uiState by diagnosticsViewModel.uiState.collectAsStateWithLifecycle()
+                        DiagnosticsScreen(
+                            uiState = uiState,
+                            onRefreshClick = diagnosticsViewModel::refreshDiagnostics,
+                            onOpenAudioDiagnosticsClick = {
+                                currentRoute = NovaRoute.AUDIO_DIAGNOSTICS
+                            }
+                        )
+                    }
+
+                    NovaRoute.AUDIO_DIAGNOSTICS -> {
+                        val audioState by audioCaptureViewModel.uiState.collectAsStateWithLifecycle()
+
+                        LaunchedEffect(Unit) {
+                            syncAudioPermissionState()
+                        }
+
+                        val handleBack = {
+                            audioCaptureViewModel.onScreenLeft()
+                            diagnosticsViewModel.refreshDiagnostics()
+                            currentRoute = NovaRoute.DIAGNOSTICS
+                        }
+
+                        BackHandler(onBack = handleBack)
+
+                        AudioDiagnosticsScreen(
+                            uiState = audioState,
+                            onBackClick = handleBack,
+                            onStartClick = {
+                                val granted = hasRecordAudioPermission()
+                                syncAudioPermissionState()
+                                if (granted) {
+                                    audioCaptureViewModel.startCaptureIfAllowed()
+                                } else {
+                                    audioCaptureViewModel.markPermissionRequestLaunched()
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            onStopClick = {
+                                audioCaptureViewModel.stopCapture()
+                            },
+                            onGlobalMicDisabledChange = { disabled ->
+                                audioCaptureViewModel.setGlobalMicDisabled(disabled)
+                            },
+                            onOpenSettingsClick = {
+                                val intent = Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", packageName, null)
+                                )
+                                startActivity(intent)
+                            }
+                        )
+                    }
+                }
             }
         }
+    }
+
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+    private fun syncAudioPermissionState() {
+        val granted = hasRecordAudioPermission()
+        val rationale = ActivityCompat.shouldShowRequestPermissionRationale(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        )
+        audioCaptureViewModel.syncPermissionState(
+            isGranted = granted,
+            shouldShowRationale = rationale
+        )
+    }
+
+    private fun isDeviceLocked(): Boolean {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+        return km.isKeyguardLocked
     }
 }

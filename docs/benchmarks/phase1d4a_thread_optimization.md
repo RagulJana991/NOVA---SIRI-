@@ -88,7 +88,7 @@ Direct inspection of `third_party/whisper.cpp/src/whisper.cpp` (`v1.9.6`):
 - **Most efficient:** `90%` parallel efficiency (`3.61x` speedup over `1T`).
 - **Best tail latency (`n = 30`):** P95 **`3,209 ms`** — **`1,128 ms` faster than `6T` (`4,337 ms`, `+35.2%` tail spike)** and **`2,306 ms` faster than `8T` (`5,493 ms` in screening)**.
 - **Mean difference is negligible:** `3,176 ms` (`4T`) vs `3,143 ms` (`6T`) — only `33 ms` (`1.0%`).
-- **46% lower CPU burn:** `395%` (`4T`) vs `576%` (`6T`), protecting battery life and delaying thermal throttling (`0 → 1 (Light)`).
+- **Average process CPU** was `395%` at four threads and `576%` at six. Relative to six threads, four used about 31% less CPU. The thermal status changed from 0 to 1 during the combined run. This experiment did not measure battery life.
 
 ---
 

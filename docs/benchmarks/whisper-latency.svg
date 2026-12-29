@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 336" width="960" height="336" role="img" aria-labelledby="title description">
+  <title id="title">Whisper Base inference on an Android phone</title>
+  <desc id="description">Four threads took 3,168 milliseconds at the median and 3,209 at the 95th percentile. Six threads took 2,993 and 4,337 milliseconds respectively. Each setting had 30 measured runs.</desc>
+  <rect width="960" height="336" fill="#f5f8fc" rx="16"/>
+  <g font-family="DejaVu Sans, Arial, sans-serif" fill="#172944">
+    <text x="30" y="40" font-weight="bold" font-size="23">Whisper Base inference time</text>
+    <text x="30" y="70" font-size="16" fill="#475b73">vivo V2538  ·  Portable ARM64  ·  30 runs per setting</text>
+    <g font-size="17" font-weight="bold">
+      <rect x="659" y="31" width="15" height="15" rx="3" fill="#087b79"/>
+      <text x="682" y="45">4 threads</text>
+      <rect x="804" y="31" width="15" height="15" rx="3" fill="#5365bc"/>
+      <text x="827" y="45">6 threads</text>
+    </g>
+    <path d="M194 94V282 M334 94V282 M474 94V282 M614 94V282 M754 94V282 M894 94V282" fill="none" stroke="#d0dbe7" stroke-width="1.5"/>
+    <g text-anchor="end" font-weight="bold" font-size="17">
+      <text x="173" y="144">Median</text>
+      <text x="173" y="245">95th percentile</text>
+    </g>
+    <g font-weight="bold" font-size="17">
+      <rect x="194" y="103" width="443.52" height="31" rx="4" fill="#087b79"/>
+      <text x="649" y="125">3,168 ms</text>
+      <rect x="194" y="142" width="419.02" height="31" rx="4" fill="#5365bc"/>
+      <text x="625" y="164">2,993 ms</text>
+      <rect x="194" y="204" width="449.26" height="31" rx="4" fill="#087b79"/>
+      <text x="655" y="226">3,209 ms</text>
+      <rect x="194" y="243" width="607.18" height="31" rx="4" fill="#5365bc"/>
+      <text x="813" y="265">4,337 ms</text>
+    </g>
+    <g fill="#475b73" font-size="16" text-anchor="middle">
+      <text x="194" y="310">0 s</text>
+      <text x="334" y="310">1 s</text>
+      <text x="474" y="310">2 s</text>
+      <text x="614" y="310">3 s</text>
+      <text x="754" y="310">4 s</text>
+      <text x="894" y="310">5 s</text>
+    </g>
+  </g>
+</svg>

@@ -115,7 +115,9 @@ class AndroidBenchmarkTelemetryProvider(
     }
 }
 
-enum class BenchmarkMode(val label: String) {
+enum class BenchmarkMode(val label: String, val isFixedFixture: Boolean = false) {
+    FIXED_FIXTURE_4T_5("Fixture 4T (1w+5m)", isFixedFixture = true),
+    FIXED_FIXTURE_4T_30("Fixture 4T (1w+30m)", isFixedFixture = true),
     SCREENING_1_TO_8("Screen 1/2/4/6/8 (1w+5m)"),
     HEAD_TO_HEAD_4_VS_6("Compare 4T vs 6T (1w+30m)"),
     HEAD_TO_HEAD_4_VS_8("Compare 4T vs 8T (1w+30m)"),
@@ -279,21 +281,34 @@ class ThreadBenchmarkViewModel(
             _uiState.value = _uiState.value.copy(errorMessage = "Whisper model must be loaded before benchmarking.")
             return false
         }
-        val pcmSnapshot = synchronized(sampleLock) { cachedPcm16?.copyOf() }
+        val mode = _uiState.value.selectedMode
+        val pcmSnapshot = if (mode.isFixedFixture) {
+            SyntheticBenchmarkFixture.generateSpeechBandPcm16()
+        } else {
+            synchronized(sampleLock) { cachedPcm16?.copyOf() }
+        }
         if (pcmSnapshot == null || pcmSnapshot.size < PcmConverter.MIN_UTTERANCE_SAMPLES) {
             _uiState.value = _uiState.value.copy(errorMessage = "Capture a benchmark utterance first.")
             return false
         }
         if (!busyGuard.compareAndSet(false, true)) return false
 
-        val mode = _uiState.value.selectedMode
         val configs = when (mode) {
+            BenchmarkMode.FIXED_FIXTURE_4T_5,
+            BenchmarkMode.FIXED_FIXTURE_4T_30 -> listOf(WhisperConfig.DEFAULT_THREAD_COUNT)
             BenchmarkMode.SCREENING_1_TO_8 -> BenchmarkStats.SCREENING_THREAD_CONFIGS
             BenchmarkMode.HEAD_TO_HEAD_4_VS_6 -> listOf(4, 6)
             BenchmarkMode.HEAD_TO_HEAD_4_VS_8 -> listOf(4, 8)
             BenchmarkMode.HEAD_TO_HEAD_2_VS_4 -> listOf(2, 4)
         }
-        val measuredPerConfig = if (mode == BenchmarkMode.SCREENING_1_TO_8) 5 else 30
+        val measuredPerConfig = when (mode) {
+            BenchmarkMode.FIXED_FIXTURE_4T_5,
+            BenchmarkMode.SCREENING_1_TO_8 -> 5
+            BenchmarkMode.FIXED_FIXTURE_4T_30,
+            BenchmarkMode.HEAD_TO_HEAD_4_VS_6,
+            BenchmarkMode.HEAD_TO_HEAD_4_VS_8,
+            BenchmarkMode.HEAD_TO_HEAD_2_VS_4 -> 30
+        }
         val totalSteps = configs.size * (1 + measuredPerConfig)
 
         val myGen = generation.incrementAndGet()
@@ -416,8 +431,8 @@ class ThreadBenchmarkViewModel(
                         if (errorMsg != null) break
                     }
 
-                    // Restore default thread count (4) and wipe float PCM immediately.
-                    nativeBridge.setThreadCount(origThreads)
+                    // Ensure default thread count (4) is restored and wipe float PCM immediately.
+                    nativeBridge.setThreadCount(if (mode.isFixedFixture) WhisperConfig.DEFAULT_THREAD_COUNT else origThreads)
                     floatPcm.fill(0f)
                 }
             } finally {
@@ -430,6 +445,7 @@ class ThreadBenchmarkViewModel(
             if (generation.get() != myGen) return@launch
             val thermalEnd = telemetryProvider.readThermalStatusLabel()
             val summaries = BenchmarkStats.summarizeByThreadCount(allTrials)
+            val variantTag = nativeBridge.getBuildVariant()
 
             _uiState.value = _uiState.value.copy(
                 isRunning = false,
@@ -442,9 +458,10 @@ class ThreadBenchmarkViewModel(
                 currentIterationLabel = if (cancelFlag.get()) "Cancelled" else if (errorMsg != null) "Error" else "Complete",
                 errorMessage = errorMsg,
                 statusMessage = when {
-                    cancelFlag.get() -> "Benchmark cancelled; temporary audio cleared."
-                    errorMsg != null -> "Benchmark stopped on error; temporary audio cleared."
-                    else -> "Benchmark complete (${allTrials.size} measured runs). Temporary audio cleared."
+                    cancelFlag.get() -> "Benchmark cancelled ($variantTag); temporary audio cleared."
+                    errorMsg != null -> "Benchmark stopped on error ($variantTag); temporary audio cleared."
+                    mode.isFixedFixture -> "Fixture benchmark complete on $variantTag (${allTrials.size} measured runs @ 4T)."
+                    else -> "Benchmark complete on $variantTag (${allTrials.size} measured runs). Temporary audio cleared."
                 }
             )
         }

@@ -89,8 +89,14 @@ class ModelManagementTest {
 
         override fun getWhisperVersion(): String = "1.9.6"
         override fun getPinnedRevision(): String = "v1.9.6 (96ec4d9)"
+        override fun getBuildVariant(): String = "ARM-0 (portable)"
+        override fun getCompiledOptimizations(): String = "NEON, FMA, FP16_FORMAT_IEEE"
         override fun getBackendInfo(): String = "CPU (ggml portable arm64)"
         override fun getCpuFeatures(): String = "ASIMD, I8MM"
+        override fun getFallbackStatus(): String = "Portable baseline (no extra ISA required)"
+        override fun isFallbackRequired(): Boolean = false
+        override fun getActiveKernelInfo(): String = if (modelLoaded) "ggml_vec_dot_f16_f32" else "Not loaded"
+        override fun getModelDataType(): String = if (modelLoaded) "MOSTLY_F16 (ftype=1)" else "Not loaded"
         override fun getSystemInfo(): String = "CPU test"
         override fun setThreadCount(threadCount: Int): Boolean {
             threads = threadCount

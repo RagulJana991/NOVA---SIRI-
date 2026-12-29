@@ -78,6 +78,60 @@ Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetBackendInfo(
 }
 
 JNIEXPORT jstring JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetBuildVariant(
+        JNIEnv* env,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    auto engine = ensureEngineLocked();
+    return toJString(env, engine->snapshot().buildVariant);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetCompiledOptimizations(
+        JNIEnv* env,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    auto engine = ensureEngineLocked();
+    return toJString(env, engine->snapshot().compiledOptimizations);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetFallbackStatus(
+        JNIEnv* env,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    auto engine = ensureEngineLocked();
+    return toJString(env, engine->snapshot().fallbackStatus);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeIsFallbackRequired(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!g_engine) return JNI_FALSE;
+    return g_engine->snapshot().fallbackRequired ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetActiveKernelInfo(
+        JNIEnv* env,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!g_engine) return toJString(env, "Not initialized");
+    return toJString(env, g_engine->snapshot().activeKernelInfo);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetModelDataType(
+        JNIEnv* env,
+        jobject /*thiz*/) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!g_engine) return toJString(env, "Not loaded");
+    return toJString(env, g_engine->snapshot().modelDataType);
+}
+
+JNIEXPORT jstring JNICALL
 Java_com_nova_assistant_speech_asr_WhisperNativeBridge_nativeGetCpuFeatures(
         JNIEnv* env,
         jobject /*thiz*/) {

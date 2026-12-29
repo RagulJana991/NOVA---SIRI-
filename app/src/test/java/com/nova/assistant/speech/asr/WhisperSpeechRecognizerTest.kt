@@ -70,8 +70,14 @@ class WhisperSpeechRecognizerTest {
 
         override fun getWhisperVersion(): String = "1.9.6"
         override fun getPinnedRevision(): String = "v1.9.6 (96ec4d9)"
+        override fun getBuildVariant(): String = "ARM-0 (portable)"
+        override fun getCompiledOptimizations(): String = "NEON, FMA, FP16_FORMAT_IEEE"
         override fun getBackendInfo(): String = "CPU (ggml portable arm64)"
         override fun getCpuFeatures(): String = "ASIMD, FPHP, ASIMDHP, ASIMDDP, I8MM, BF16"
+        override fun getFallbackStatus(): String = "Portable baseline (no extra ISA required)"
+        override fun isFallbackRequired(): Boolean = false
+        override fun getActiveKernelInfo(): String = "Not loaded"
+        override fun getModelDataType(): String = "Not loaded"
         override fun getSystemInfo(): String = "ARM64 CPU test"
 
         override fun setThreadCount(threadCount: Int): Boolean {

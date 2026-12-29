@@ -81,11 +81,21 @@ class WhisperSpeechRecognizer(
         if (!initialized) {
             _uiState.value = current.copy(
                 nativeLibraryStatus = NativeLibraryStatus.LOADED,
+                buildVariant = nativeBridge.getBuildVariant(),
+                compiledOptimizations = nativeBridge.getCompiledOptimizations(),
+                backendInfo = nativeBridge.getBackendInfo(),
+                cpuFeatures = nativeBridge.getCpuFeatures(),
+                fallbackStatus = nativeBridge.getFallbackStatus(),
+                fallbackRequired = nativeBridge.isFallbackRequired(),
                 engineState = WhisperEngineState.ERROR,
                 nativeInitDurationMs = elapsedMs,
                 memoryBeforeInit = beforeMem,
                 memoryCurrent = afterMem,
-                statusMessage = "Native library loaded, but engine initialization failed.",
+                statusMessage = if (nativeBridge.isFallbackRequired()) {
+                    "CPU lacks required ISA features for this build. Use ARM-0 portable fallback."
+                } else {
+                    "Native library loaded, but engine initialization failed."
+                },
                 errorMessage = nativeBridge.getLastError().ifBlank { "Native initialize() returned false." }
             )
             return false
@@ -95,10 +105,16 @@ class WhisperSpeechRecognizer(
             nativeLibraryStatus = NativeLibraryStatus.LOADED,
             whisperVersion = nativeBridge.getWhisperVersion(),
             pinnedRevision = nativeBridge.getPinnedRevision(),
+            buildVariant = nativeBridge.getBuildVariant(),
+            compiledOptimizations = nativeBridge.getCompiledOptimizations(),
             backendInfo = nativeBridge.getBackendInfo(),
             deviceAbi = diagnosticsProvider.deviceAbi(),
             availableProcessors = diagnosticsProvider.availableProcessors(),
             cpuFeatures = nativeBridge.getCpuFeatures(),
+            fallbackStatus = nativeBridge.getFallbackStatus(),
+            fallbackRequired = nativeBridge.isFallbackRequired(),
+            activeKernelInfo = nativeBridge.getActiveKernelInfo(),
+            modelDataType = nativeBridge.getModelDataType(),
             whisperSystemInfo = nativeBridge.getSystemInfo(),
             configuredThreads = nativeBridge.getConfiguredThreads(),
             nativeInitDurationMs = elapsedMs,
@@ -204,7 +220,15 @@ class WhisperSpeechRecognizer(
             nativeLibraryStatus = libStatus,
             deviceAbi = diagnosticsProvider.deviceAbi(),
             availableProcessors = diagnosticsProvider.availableProcessors(),
-            memoryCurrent = mem
+            memoryCurrent = mem,
+            buildVariant = if (nativeBridge.isLibraryLoaded()) nativeBridge.getBuildVariant() else _uiState.value.buildVariant,
+            compiledOptimizations = if (nativeBridge.isLibraryLoaded()) nativeBridge.getCompiledOptimizations() else _uiState.value.compiledOptimizations,
+            backendInfo = if (nativeBridge.isLibraryLoaded()) nativeBridge.getBackendInfo() else _uiState.value.backendInfo,
+            cpuFeatures = if (nativeBridge.isLibraryLoaded()) nativeBridge.getCpuFeatures() else _uiState.value.cpuFeatures,
+            fallbackStatus = if (nativeBridge.isLibraryLoaded()) nativeBridge.getFallbackStatus() else _uiState.value.fallbackStatus,
+            fallbackRequired = if (nativeBridge.isLibraryLoaded()) nativeBridge.isFallbackRequired() else _uiState.value.fallbackRequired,
+            activeKernelInfo = if (nativeBridge.isLibraryLoaded()) nativeBridge.getActiveKernelInfo() else _uiState.value.activeKernelInfo,
+            modelDataType = if (nativeBridge.isLibraryLoaded()) nativeBridge.getModelDataType() else _uiState.value.modelDataType
         )
     }
 

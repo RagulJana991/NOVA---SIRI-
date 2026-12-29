@@ -28,6 +28,30 @@ namespace {
 #define NOVA_WHISPER_PINNED_COMMIT "unknown"
 #endif
 
+#ifndef NOVA_ARM_VARIANT_LABEL
+#define NOVA_ARM_VARIANT_LABEL "ARM-0 (portable)"
+#endif
+
+#ifndef NOVA_ARM_BACKEND_LABEL
+#define NOVA_ARM_BACKEND_LABEL "CPU (ggml portable arm64)"
+#endif
+
+#ifndef NOVA_ARM_COMPILED_OPTS
+#define NOVA_ARM_COMPILED_OPTS "NEON, FMA, FP16_FORMAT_IEEE"
+#endif
+
+#ifndef NOVA_ARM_REQ_FP16
+#define NOVA_ARM_REQ_FP16 0
+#endif
+
+#ifndef NOVA_ARM_REQ_DOTPROD
+#define NOVA_ARM_REQ_DOTPROD 0
+#endif
+
+#ifndef NOVA_ARM_REQ_I8MM
+#define NOVA_ARM_REQ_I8MM 0
+#endif
+
 // Privacy boundary: suppress whisper.cpp internal stdout/stderr logging of audio/transcripts.
 void silentLogCallback(ggml_log_level /*level*/, const char* /*text*/, void* /*user_data*/) {
 }
@@ -79,7 +103,12 @@ std::string trimAscii(const std::string& input) {
 WhisperEngine::WhisperEngine() {
     pinnedRevision_ = std::string(NOVA_WHISPER_PINNED_TAG) + " (" +
                       std::string(NOVA_WHISPER_PINNED_COMMIT).substr(0, 7) + ")";
-    backendName_ = "CPU (ggml portable arm64)";
+    buildVariant_ = NOVA_ARM_VARIANT_LABEL;
+    compiledOptimizations_ = NOVA_ARM_COMPILED_OPTS;
+    backendName_ = NOVA_ARM_BACKEND_LABEL;
+    fallbackStatus_ = "Pending initialization";
+    activeKernelInfo_ = "Not loaded (inspects model ftype on load)";
+    modelDataType_ = "Not loaded";
 }
 
 WhisperEngine::~WhisperEngine() {
@@ -111,6 +140,27 @@ bool WhisperEngine::initialize(int32_t defaultThreads) {
     if (initialized_ && !released_) {
         return true;
     }
+
+    // Runtime CPU safety guard: check required ISA extensions BEFORE calling
+    // any whisper.cpp / ggml function that may have been compiled with -march=...
+    cpuFeatures_ = detectRuntimeCpuFeatures();
+    const std::string missingFeatures = checkRequiredCpuFeatures();
+    if (!missingFeatures.empty()) {
+        fallbackRequired_ = true;
+        fallbackStatus_ = "Fallback required (missing: " + missingFeatures + ")";
+        status_ = NativeStatus::Error;
+        initialized_ = false;
+        lastError_ = "CPU lacks required ISA extensions for " + buildVariant_ +
+                     " (" + missingFeatures + "). Use ARM-0 portable fallback build.";
+        return false;
+    }
+
+    fallbackRequired_ = false;
+#if (NOVA_ARM_REQ_FP16 || NOVA_ARM_REQ_DOTPROD || NOVA_ARM_REQ_I8MM)
+    fallbackStatus_ = "Not required (required CPU features verified)";
+#else
+    fallbackStatus_ = "Portable baseline (no extra ISA required)";
+#endif
 
     whisper_log_set(&silentLogCallback, nullptr);
 
@@ -207,6 +257,9 @@ bool WhisperEngine::loadModel(const std::string& modelPath) {
     modelType_ = (readableType != nullptr && readableType[0] != '\0') ? readableType : "unknown";
     modelVocabSize_ = static_cast<int32_t>(whisper_model_n_vocab(ctx_));
     modelAudioCtx_ = static_cast<int32_t>(whisper_model_n_audio_ctx(ctx_));
+    modelFtype_ = static_cast<int32_t>(whisper_model_ftype(ctx_));
+    modelDataType_ = describeModelFtype(modelFtype_);
+    activeKernelInfo_ = describeActiveKernelPath(modelFtype_);
     status_ = NativeStatus::ModelReady;
     lastError_.clear();
     return true;
@@ -418,7 +471,10 @@ void WhisperEngine::freeContextLocked() {
     isMultilingual_ = false;
     modelVocabSize_ = 0;
     modelAudioCtx_ = 0;
+    modelFtype_ = -1;
     modelType_.clear();
+    modelDataType_ = "Not loaded";
+    activeKernelInfo_ = "Not loaded (inspects model ftype on load)";
 }
 
 NativeInfoSnapshot WhisperEngine::snapshot() const {
@@ -427,14 +483,21 @@ NativeInfoSnapshot WhisperEngine::snapshot() const {
     snap.initialized = initialized_;
     snap.modelLoaded = (ctx_ != nullptr);
     snap.isMultilingual = isMultilingual_;
+    snap.fallbackRequired = fallbackRequired_;
     snap.status = status_;
     snap.configuredThreads = configuredThreads_;
     snap.modelVocabSize = modelVocabSize_;
     snap.modelAudioCtx = modelAudioCtx_;
+    snap.modelFtype = modelFtype_;
     snap.whisperVersion = whisperVersion_;
     snap.pinnedRevision = pinnedRevision_;
+    snap.buildVariant = buildVariant_;
+    snap.compiledOptimizations = compiledOptimizations_;
     snap.backendName = backendName_;
     snap.cpuFeatures = cpuFeatures_;
+    snap.fallbackStatus = fallbackStatus_;
+    snap.activeKernelInfo = activeKernelInfo_;
+    snap.modelDataType = modelDataType_;
     snap.systemInfo = systemInfo_;
     snap.modelType = modelType_;
     snap.lastError = lastError_;
@@ -444,6 +507,92 @@ NativeInfoSnapshot WhisperEngine::snapshot() const {
 TranscriptSnapshot WhisperEngine::lastTranscript() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return lastTranscript_;
+}
+
+std::string WhisperEngine::checkRequiredCpuFeatures() {
+#if !(NOVA_ARM_REQ_FP16 || NOVA_ARM_REQ_DOTPROD || NOVA_ARM_REQ_I8MM)
+    return "";
+#elif defined(__aarch64__) && defined(__linux__)
+    const unsigned long hwcap = getauxval(AT_HWCAP);
+    const unsigned long hwcap2 = getauxval(AT_HWCAP2);
+    std::vector<const char*> missing;
+
+#if NOVA_ARM_REQ_FP16
+    bool hasFp16 = true;
+#ifdef HWCAP_FPHP
+    hasFp16 = hasFp16 && ((hwcap & HWCAP_FPHP) != 0);
+#else
+    hasFp16 = false;
+#endif
+#ifdef HWCAP_ASIMDHP
+    hasFp16 = hasFp16 && ((hwcap & HWCAP_ASIMDHP) != 0);
+#else
+    hasFp16 = false;
+#endif
+    if (!hasFp16) missing.push_back("FPHP/ASIMDHP");
+#endif
+
+#if NOVA_ARM_REQ_DOTPROD
+#ifdef HWCAP_ASIMDDP
+    if ((hwcap & HWCAP_ASIMDDP) == 0) missing.push_back("ASIMDDP");
+#else
+    missing.push_back("ASIMDDP");
+#endif
+#endif
+
+#if NOVA_ARM_REQ_I8MM
+#ifdef HWCAP2_I8MM
+    if ((hwcap2 & HWCAP2_I8MM) == 0) missing.push_back("I8MM");
+#else
+    missing.push_back("I8MM");
+#endif
+#endif
+
+    if (missing.empty()) return "";
+    std::ostringstream out;
+    for (size_t i = 0; i < missing.size(); ++i) {
+        if (i > 0) out << ", ";
+        out << missing[i];
+    }
+    return out.str();
+#else
+    return "ARM64 runtime hwcap unavailable";
+#endif
+}
+
+std::string WhisperEngine::describeModelFtype(int32_t ftype) {
+    switch (ftype) {
+        case 0: return "F32 (ftype=0, unquantized)";
+        case 1: return "MOSTLY_F16 (ftype=1, F16 weights / F32 biases)";
+        case 2: return "MOSTLY_Q4_0 (ftype=2, quantized)";
+        case 3: return "MOSTLY_Q4_1 (ftype=3, quantized)";
+        case 7: return "MOSTLY_Q8_0 (ftype=7, quantized)";
+        case 8: return "MOSTLY_Q5_0 (ftype=8, quantized)";
+        case 9: return "MOSTLY_Q5_1 (ftype=9, quantized)";
+        case 10: return "MOSTLY_Q2_K (ftype=10, quantized)";
+        case 11: return "MOSTLY_Q3_K_S (ftype=11, quantized)";
+        case 12: return "MOSTLY_Q3_K_M (ftype=12, quantized)";
+        case 13: return "MOSTLY_Q3_K_L (ftype=13, quantized)";
+        case 14: return "MOSTLY_Q4_K_S (ftype=14, quantized)";
+        case 15: return "MOSTLY_Q4_K_M (ftype=15, quantized)";
+        case 16: return "MOSTLY_Q5_K_S (ftype=16, quantized)";
+        case 17: return "MOSTLY_Q5_K_M (ftype=17, quantized)";
+        case 18: return "MOSTLY_Q6_K (ftype=18, quantized)";
+        default: return ftype >= 0 ? ("ftype=" + std::to_string(ftype)) : "Not loaded";
+    }
+}
+
+std::string WhisperEngine::describeActiveKernelPath(int32_t ftype) {
+    if (ftype == 1) {
+        return "ggml_vec_dot_f16_f32 -> F16->F32 widen + NEON F32 FMA (DOTPROD/I8MM/FP16_VA unused on F16)";
+    }
+    if (ftype == 0) {
+        return "ggml_vec_dot_f32 -> NEON F32 FMA";
+    }
+    if (ftype >= 2) {
+        return "Quantized ggml vec_dot (DOTPROD/I8MM/REPACK eligible if compiled)";
+    }
+    return "Not loaded";
 }
 
 std::string WhisperEngine::detectRuntimeCpuFeatures() {

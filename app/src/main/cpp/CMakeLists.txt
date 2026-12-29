@@ -29,10 +29,54 @@ set(WHISPER_OPENVINO OFF CACHE BOOL "" FORCE)
 set(WHISPER_VITISAI OFF CACHE BOOL "" FORCE)
 set(WHISPER_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
 
-# CPU-only portable baseline; disable OpenMP, accelerators, tests, and examples
+# Phase 1D.4B: selectable ARM64 ISA variant passed ONLY to ggml-cpu.
+# nova_whisper (containing the runtime getauxval() safety guard) stays on the
+# portable android-28 baseline so older ARMv8.0 CPUs can never hit SIGILL.
+set(NOVA_ARM_VARIANT "arm0" CACHE STRING "ARM64 optimization variant: arm0|arm1|arm2|arm3")
+string(TOLOWER "${NOVA_ARM_VARIANT}" NOVA_ARM_VARIANT_LOWER)
+
+set(NOVA_GGML_ARM_ARCH "")
+set(NOVA_ARM_VARIANT_LABEL "ARM-0 (portable)")
+set(NOVA_ARM_BACKEND_LABEL "CPU (ggml portable arm64)")
+set(NOVA_ARM_COMPILED_OPTS "NEON, FMA, FP16_FORMAT_IEEE")
+set(NOVA_ARM_REQ_FP16 0)
+set(NOVA_ARM_REQ_DOTPROD 0)
+set(NOVA_ARM_REQ_I8MM 0)
+
+if(NOVA_ARM_VARIANT_LOWER STREQUAL "arm0")
+    # Portable ARMv8-A baseline (default)
+elseif(NOVA_ARM_VARIANT_LOWER STREQUAL "arm1")
+    set(NOVA_GGML_ARM_ARCH "armv8.2-a+fp16")
+    set(NOVA_ARM_VARIANT_LABEL "ARM-1 (armv8.2-a+fp16)")
+    set(NOVA_ARM_BACKEND_LABEL "CPU (ggml armv8.2-a+fp16)")
+    set(NOVA_ARM_COMPILED_OPTS "NEON, FMA, FP16_FORMAT_IEEE, FP16_VA")
+    set(NOVA_ARM_REQ_FP16 1)
+elseif(NOVA_ARM_VARIANT_LOWER STREQUAL "arm2")
+    set(NOVA_GGML_ARM_ARCH "armv8.2-a+fp16+dotprod")
+    set(NOVA_ARM_VARIANT_LABEL "ARM-2 (armv8.2-a+fp16+dotprod)")
+    set(NOVA_ARM_BACKEND_LABEL "CPU (ggml armv8.2-a+fp16+dotprod)")
+    set(NOVA_ARM_COMPILED_OPTS "NEON, FMA, FP16_FORMAT_IEEE, FP16_VA, DOTPROD")
+    set(NOVA_ARM_REQ_FP16 1)
+    set(NOVA_ARM_REQ_DOTPROD 1)
+elseif(NOVA_ARM_VARIANT_LOWER STREQUAL "arm3")
+    set(NOVA_GGML_ARM_ARCH "armv8.2-a+fp16+dotprod+i8mm")
+    set(NOVA_ARM_VARIANT_LABEL "ARM-3 (armv8.2-a+fp16+dotprod+i8mm)")
+    set(NOVA_ARM_BACKEND_LABEL "CPU (ggml armv8.2-a+fp16+dotprod+i8mm)")
+    set(NOVA_ARM_COMPILED_OPTS "NEON, FMA, FP16_FORMAT_IEEE, FP16_VA, DOTPROD, I8MM")
+    set(NOVA_ARM_REQ_FP16 1)
+    set(NOVA_ARM_REQ_DOTPROD 1)
+    set(NOVA_ARM_REQ_I8MM 1)
+else()
+    message(FATAL_ERROR "Unsupported NOVA_ARM_VARIANT='${NOVA_ARM_VARIANT}'. Expected arm0, arm1, arm2, or arm3.")
+endif()
+
+message(STATUS "Nova ARM variant: ${NOVA_ARM_VARIANT_LABEL} (GGML_CPU_ARM_ARCH='${NOVA_GGML_ARM_ARCH}')")
+
+# CPU-only build; disable OpenMP, accelerators, tests, and examples
 set(GGML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_ARM_ARCH "${NOVA_GGML_ARM_ARCH}" CACHE STRING "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_CCACHE OFF CACHE BOOL "" FORCE)
 set(GGML_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
@@ -76,6 +120,12 @@ target_compile_definitions(
     PRIVATE
     NOVA_WHISPER_PINNED_TAG="v1.9.6"
     NOVA_WHISPER_PINNED_COMMIT="96ec4d9823e9d0211944172da35f9f29134af990"
+    NOVA_ARM_VARIANT_LABEL="${NOVA_ARM_VARIANT_LABEL}"
+    NOVA_ARM_BACKEND_LABEL="${NOVA_ARM_BACKEND_LABEL}"
+    NOVA_ARM_COMPILED_OPTS="${NOVA_ARM_COMPILED_OPTS}"
+    NOVA_ARM_REQ_FP16=${NOVA_ARM_REQ_FP16}
+    NOVA_ARM_REQ_DOTPROD=${NOVA_ARM_REQ_DOTPROD}
+    NOVA_ARM_REQ_I8MM=${NOVA_ARM_REQ_I8MM}
 )
 
 # Enforce portable visibility and 16 KB ELF LOAD segment alignment for Android 16+

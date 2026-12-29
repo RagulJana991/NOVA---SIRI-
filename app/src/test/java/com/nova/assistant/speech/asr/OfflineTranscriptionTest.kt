@@ -89,8 +89,14 @@ class OfflineTranscriptionTest {
         override fun getStatusCode(): Int = WhisperNativeBridge.STATUS_MODEL_READY
         override fun getWhisperVersion(): String = "1.9.6"
         override fun getPinnedRevision(): String = "v1.9.6 (96ec4d9)"
+        override fun getBuildVariant(): String = "ARM-0 (portable)"
+        override fun getCompiledOptimizations(): String = "NEON, FMA, FP16_FORMAT_IEEE"
         override fun getBackendInfo(): String = "CPU"
         override fun getCpuFeatures(): String = "ASIMD"
+        override fun getFallbackStatus(): String = "Portable baseline"
+        override fun isFallbackRequired(): Boolean = false
+        override fun getActiveKernelInfo(): String = "ggml_vec_dot_f16_f32"
+        override fun getModelDataType(): String = "MOSTLY_F16 (ftype=1)"
         override fun getSystemInfo(): String = "CPU"
         override fun setThreadCount(threadCount: Int): Boolean = true
         override fun getConfiguredThreads(): Int = 4

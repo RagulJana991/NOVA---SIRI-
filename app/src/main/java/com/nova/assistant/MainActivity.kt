@@ -342,6 +342,10 @@ class MainActivity : ComponentActivity() {
                         val sessionState by speechRecognitionViewModel.uiState.collectAsStateWithLifecycle()
                         val benchmarkState by threadBenchmarkViewModel.uiState.collectAsStateWithLifecycle()
 
+                        LaunchedEffect(modelState.isLoadedInMemory) {
+                            whisperDiagnosticsViewModel.refreshDiagnostics()
+                        }
+
                         val modelPickerLauncher = rememberLauncherForActivityResult(
                             contract = ActivityResultContracts.OpenDocument()
                         ) { uri ->

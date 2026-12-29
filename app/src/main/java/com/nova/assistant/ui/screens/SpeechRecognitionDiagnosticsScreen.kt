@@ -193,6 +193,8 @@ fun SpeechRecognitionDiagnosticsScreen(
                     )
                     DiagnosticRow("whisper.cpp Revision", uiState.pinnedRevision, valueIsMonospace = true)
                     DiagnosticRow("Reported Version", uiState.whisperVersion, valueIsMonospace = true)
+                    StackedDiagnosticRow("Native Build Variant", uiState.buildVariant)
+                    StackedDiagnosticRow("Compiled ARM Opts", uiState.compiledOptimizations)
                     DiagnosticRow("CPU Backend", uiState.backendInfo, valueIsMonospace = true)
                     DiagnosticRow("Device ABI", uiState.deviceAbi, valueIsMonospace = true)
                     DiagnosticRow(
@@ -213,6 +215,21 @@ fun SpeechRecognitionDiagnosticsScreen(
                     StackedDiagnosticRow(
                         label = "Runtime CPU Features",
                         value = uiState.cpuFeatures
+                    )
+                    StackedDiagnosticRow(
+                        label = "Runtime Fallback Status",
+                        value = uiState.fallbackStatus,
+                        monospace = false
+                    )
+                    StackedDiagnosticRow(
+                        label = "Model Data Type",
+                        value = uiState.modelDataType,
+                        monospace = false
+                    )
+                    StackedDiagnosticRow(
+                        label = "Active Kernel Path",
+                        value = uiState.activeKernelInfo,
+                        monospace = false
                     )
                     Text(
                         text = uiState.statusMessage,

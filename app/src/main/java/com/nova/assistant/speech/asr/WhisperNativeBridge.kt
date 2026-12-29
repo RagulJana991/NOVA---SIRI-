@@ -10,8 +10,14 @@ interface WhisperNativeGateway {
     fun getStatusCode(): Int
     fun getWhisperVersion(): String
     fun getPinnedRevision(): String
+    fun getBuildVariant(): String
+    fun getCompiledOptimizations(): String
     fun getBackendInfo(): String
     fun getCpuFeatures(): String
+    fun getFallbackStatus(): String
+    fun isFallbackRequired(): Boolean
+    fun getActiveKernelInfo(): String
+    fun getModelDataType(): String
     fun getSystemInfo(): String
     fun setThreadCount(threadCount: Int): Boolean
     fun getConfiguredThreads(): Int
@@ -99,11 +105,29 @@ object WhisperNativeBridge : WhisperNativeGateway {
         if (libraryLoaded) nativeGetPinnedRevision()
         else "${WhisperConfig.PINNED_TAG} (${WhisperConfig.PINNED_COMMIT_SHORT})"
 
+    override fun getBuildVariant(): String =
+        if (libraryLoaded) nativeGetBuildVariant() else ArmBuildVariant.ARM0_PORTABLE.label
+
+    override fun getCompiledOptimizations(): String =
+        if (libraryLoaded) nativeGetCompiledOptimizations() else "Unavailable"
+
     override fun getBackendInfo(): String =
         if (libraryLoaded) nativeGetBackendInfo() else WhisperConfig.CPU_BACKEND_LABEL
 
     override fun getCpuFeatures(): String =
         if (libraryLoaded) nativeGetCpuFeatures() else "Unavailable"
+
+    override fun getFallbackStatus(): String =
+        if (libraryLoaded) nativeGetFallbackStatus() else "Not initialized"
+
+    override fun isFallbackRequired(): Boolean =
+        libraryLoaded && nativeIsFallbackRequired()
+
+    override fun getActiveKernelInfo(): String =
+        if (libraryLoaded) nativeGetActiveKernelInfo() else "Not loaded"
+
+    override fun getModelDataType(): String =
+        if (libraryLoaded) nativeGetModelDataType() else "Not loaded"
 
     override fun getSystemInfo(): String =
         if (libraryLoaded) nativeGetSystemInfo() else "Unavailable"
@@ -192,8 +216,14 @@ object WhisperNativeBridge : WhisperNativeGateway {
     private external fun nativeGetStatusCode(): Int
     private external fun nativeGetWhisperVersion(): String
     private external fun nativeGetPinnedRevision(): String
+    private external fun nativeGetBuildVariant(): String
+    private external fun nativeGetCompiledOptimizations(): String
     private external fun nativeGetBackendInfo(): String
     private external fun nativeGetCpuFeatures(): String
+    private external fun nativeGetFallbackStatus(): String
+    private external fun nativeIsFallbackRequired(): Boolean
+    private external fun nativeGetActiveKernelInfo(): String
+    private external fun nativeGetModelDataType(): String
     private external fun nativeGetSystemInfo(): String
     private external fun nativeSetThreadCount(threadCount: Int): Boolean
     private external fun nativeGetConfiguredThreads(): Int

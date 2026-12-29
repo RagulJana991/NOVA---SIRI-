@@ -47,8 +47,8 @@ fun ThreadBenchmarkCard(
     modifier: Modifier = Modifier
 ) {
     DiagnosticSectionCard(
-        title = "CPU Thread Benchmark",
-        accentTag = "PHASE 1D.4A",
+        title = "CPU / ARM Benchmark",
+        accentTag = "PHASE 1D.4B",
         modifier = modifier
     ) {
         Text(
@@ -143,9 +143,11 @@ fun ThreadBenchmarkCard(
                     style = MaterialTheme.typography.labelMedium
                 )
             }
+            val canStart = !state.isRunning && !state.isCapturingSample && isModelLoaded &&
+                (state.hasVolatileSample || state.selectedMode.isFixedFixture)
             Button(
                 onClick = onStartBenchmarkClick,
-                enabled = !state.isRunning && !state.isCapturingSample && state.hasVolatileSample && isModelLoaded,
+                enabled = canStart,
                 modifier = Modifier
                     .weight(1f)
                     .height(46.dp),

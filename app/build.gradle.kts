@@ -13,8 +13,17 @@ android {
         applicationId = "com.nova.assistant"
         minSdk = 28
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.7.0-phase1d4a"
+        versionCode = 9
+        versionName = "0.8.0-phase1d4b"
+
+        val novaArmVariant = (project.findProperty("novaArmVariant") as? String)
+            ?.trim()
+            ?.lowercase()
+            ?.ifEmpty { "arm0" }
+            ?: "arm0"
+        require(novaArmVariant in setOf("arm0", "arm1", "arm2", "arm3")) {
+            "Unsupported novaArmVariant='$novaArmVariant'. Expected one of: arm0, arm1, arm2, arm3."
+        }
 
         ndk {
             // Initial target for physical pilot device (vivo V2538)
@@ -25,12 +34,14 @@ android {
             cmake {
                 arguments += listOf(
                     "-DANDROID_STL=c++_shared",
-                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                    "-DNOVA_ARM_VARIANT=$novaArmVariant"
                 )
             }
         }
 
         buildConfigField("boolean", "ENABLE_PROFILING_CONTROLS", "false")
+        buildConfigField("String", "NOVA_ARM_VARIANT", "\"$novaArmVariant\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

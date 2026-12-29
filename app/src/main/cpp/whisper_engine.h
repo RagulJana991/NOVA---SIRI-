@@ -41,14 +41,21 @@ struct NativeInfoSnapshot {
     bool initialized = false;
     bool modelLoaded = false;
     bool isMultilingual = false;
+    bool fallbackRequired = false;
     NativeStatus status = NativeStatus::NotInitialized;
     int32_t configuredThreads = 4;
     int32_t modelVocabSize = 0;
     int32_t modelAudioCtx = 0;
+    int32_t modelFtype = -1;
     std::string whisperVersion;
     std::string pinnedRevision;
+    std::string buildVariant;
+    std::string compiledOptimizations;
     std::string backendName;
     std::string cpuFeatures;
+    std::string fallbackStatus;
+    std::string activeKernelInfo;
+    std::string modelDataType;
     std::string systemInfo;
     std::string modelType;
     std::string lastError;
@@ -119,6 +126,9 @@ public:
 
 private:
     static std::string detectRuntimeCpuFeatures();
+    static std::string checkRequiredCpuFeatures();
+    static std::string describeModelFtype(int32_t ftype);
+    static std::string describeActiveKernelPath(int32_t ftype);
     static int32_t clampThreads(int32_t requested);
     static bool abortCallbackThunk(void* userData);
     static void progressCallbackThunk(
@@ -137,16 +147,23 @@ private:
     bool released_ = false;
     bool releaseRequestedDuringOp_ = false;
     bool isMultilingual_ = false;
+    bool fallbackRequired_ = false;
     int32_t modelVocabSize_ = 0;
     int32_t modelAudioCtx_ = 0;
+    int32_t modelFtype_ = -1;
     std::atomic<bool> cancelRequested_{false};
     std::atomic<int32_t> progressPercent_{-1};
     NativeStatus status_ = NativeStatus::NotInitialized;
     int32_t configuredThreads_ = 4;
     std::string whisperVersion_;
     std::string pinnedRevision_;
+    std::string buildVariant_;
+    std::string compiledOptimizations_;
     std::string backendName_;
     std::string cpuFeatures_;
+    std::string fallbackStatus_;
+    std::string activeKernelInfo_;
+    std::string modelDataType_;
     std::string systemInfo_;
     std::string modelType_;
     std::string lastError_;

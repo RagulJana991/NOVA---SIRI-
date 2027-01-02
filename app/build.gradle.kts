@@ -3,6 +3,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val novaArmVariant = (project.findProperty("novaArmVariant") as? String)
+    ?.trim()
+    ?.lowercase()
+    ?.ifEmpty { "arm0" }
+    ?: "arm0"
+require(novaArmVariant in setOf("arm0", "arm1", "arm2", "arm3")) {
+    "Unsupported novaArmVariant='$novaArmVariant'. Expected one of: arm0, arm1, arm2, arm3."
+}
+
 android {
     namespace = "com.nova.assistant"
     compileSdk {
@@ -16,15 +25,6 @@ android {
         versionCode = 9
         versionName = "0.8.0-phase1d4b"
 
-        val novaArmVariant = (project.findProperty("novaArmVariant") as? String)
-            ?.trim()
-            ?.lowercase()
-            ?.ifEmpty { "arm0" }
-            ?: "arm0"
-        require(novaArmVariant in setOf("arm0", "arm1", "arm2", "arm3")) {
-            "Unsupported novaArmVariant='$novaArmVariant'. Expected one of: arm0, arm1, arm2, arm3."
-        }
-
         ndk {
             // Initial target for physical pilot device (vivo V2538)
             abiFilters += "arm64-v8a"
@@ -34,14 +34,13 @@ android {
             cmake {
                 arguments += listOf(
                     "-DANDROID_STL=c++_shared",
-                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
-                    "-DNOVA_ARM_VARIANT=$novaArmVariant"
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
                 )
             }
         }
 
         buildConfigField("boolean", "ENABLE_PROFILING_CONTROLS", "false")
-        buildConfigField("String", "NOVA_ARM_VARIANT", "\"$novaArmVariant\"")
+        buildConfigField("String", "NOVA_ARM_VARIANT", "\"arm0\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -76,6 +75,13 @@ android {
         }
         create("profileableR8") {
             initWith(getByName("release"))
+            // Only this benchmark build may opt into a non-portable backend.
+            externalNativeBuild {
+                cmake {
+                    arguments += "-DNOVA_ARM_VARIANT=$novaArmVariant"
+                }
+            }
+            buildConfigField("String", "NOVA_ARM_VARIANT", "\"$novaArmVariant\"")
             isDebuggable = false
             buildConfigField("boolean", "ENABLE_PROFILING_CONTROLS", "true")
             signingConfig = signingConfigs.getByName("debug")

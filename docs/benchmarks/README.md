@@ -57,3 +57,24 @@ The fixture measures timing. A separate speech evaluation is needed for English,
 - Exclude real contacts, identifiers, device serials, prompts, messages, recordings, signing keys and model weights from the repository and logs. Report physical RAM separately from swap and extended RAM.
 - Document model origin, licence, revision and SHA-256 before use. Record the installed offline voice and verify local playback.
 - Wake detection and background service survival, Qwen conversation, language accuracy and SMS permission eligibility remain open. Keep those results separate from the speech and rendering measurements.
+
+## Run the four-thread ARM comparison on Windows
+
+Use a clean checkout, Python 3.10+, the Android build tools and one USB-authorized phone. This experiment builds a separate profileable R8 APK for each instruction set. Ordinary release builds use the portable target. The device retains the last installed test APK until you restore ARM-0.
+
+1. In Nova, import the verified multilingual Whisper Base model once. Keep the phone on the same Android user. Enable airplane mode and turn Wi-Fi off.
+2. In PowerShell at the repository root, run the following commands. The last command installs successive test builds in place. Add `--build-only` to prepare the APKs without using ADB.
+
+```powershell
+git submodule update --init --recursive
+python scripts/test_arm_compare.py
+python scripts/arm_compare.py arm0 arm1 arm2 arm3
+```
+
+3. At each prompt open Speech Recognition Diagnostics, initialize the native engine, load the model and press Enter on the computer. In CPU / ARM Benchmark select **Fixture 4T (1w+5m)**, tap **Start Benchmark** once, wait for Complete and press Enter again. Keep Nova visible. The test uses a synthetic signal and requires no microphone input.
+4. Review the numeric JSON per variant under the printed build directory. Compare the median and encoder times at similar thermal states. For confirmation use `python scripts/arm_compare.py arm0 arm1 --runs 30`, replacing arm1 with the candidate, and select **Fixture 4T (1w+30m)**. Repeat after cooling to check order effects. P95 uses nearest rank and is omitted for five trials.
+5. Restore the saved arm0.apk with the printed ADB command. If testing stops early, install the arm0.apk in that same output folder with `adb install -r`. Never uninstall to resolve a signing conflict.
+
+The script checks CPU flags and the packaged native label. The compile-only probe checks the compiler features of the GGML CPU target. These checks do not identify the kernel used by a particular inference. Unsupported variants require installing the portable APK. No automatic runtime switch occurs.
+
+Only completed synthetic comparisons on profileableR8 emit a NovaArm4T log entry. Its fields are protocol, variant, thermal readings before and after, and per-trial inference/encoder/decoder milliseconds, process CPU percent and sampled PSS/RSS/swap KiB. Missing CPU and memory observations become null in JSON. No audio, transcript or output digest is exported. A missing or ambiguous entry stops collection. Phone timings, speech accuracy and actual speedup remain unverified until device testing.

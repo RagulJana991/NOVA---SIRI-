@@ -3,6 +3,8 @@ package com.nova.assistant.speech.asr
 import android.content.Context
 import android.os.Build
 import android.os.Debug
+import android.util.Log
+import com.nova.assistant.BuildConfig
 import android.os.PowerManager
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -185,8 +187,16 @@ class ThreadBenchmarkViewModel(
     val uiState: StateFlow<ThreadBenchmarkUiState> = _uiState.asStateFlow()
 
     fun selectMode(mode: BenchmarkMode) {
-        if (_uiState.value.isRunning) return
-        _uiState.value = _uiState.value.copy(selectedMode = mode)
+        if (_uiState.value.isRunning || _uiState.value.isCapturingSample) return
+        if (mode.isFixedFixture) clearVolatileSampleLocked()
+        _uiState.value = _uiState.value.copy(
+            selectedMode = mode, summaries = emptyList(), werResult = null,
+            hasVolatileSample = !mode.isFixedFixture && _uiState.value.hasVolatileSample,
+            sampleDurationMs = if (mode.isFixedFixture) 0L else _uiState.value.sampleDurationMs,
+            currentIterationLabel = "Idle", errorMessage = null,
+            statusMessage = if (mode.isFixedFixture) "Synthetic 4.5 s signal · 4 threads · no microphone or WER"
+                else "Select or capture a sample to benchmark."
+        )
     }
 
     fun selectReferenceSentence(index: Int) {
@@ -282,6 +292,7 @@ class ThreadBenchmarkViewModel(
             return false
         }
         val mode = _uiState.value.selectedMode
+        val benchmarkLanguage = if (mode.isFixedFixture) "en" else languageCode
         val pcmSnapshot = if (mode.isFixedFixture) {
             SyntheticBenchmarkFixture.generateSpeechBandPcm16()
         } else {
@@ -291,7 +302,10 @@ class ThreadBenchmarkViewModel(
             _uiState.value = _uiState.value.copy(errorMessage = "Capture a benchmark utterance first.")
             return false
         }
-        if (!busyGuard.compareAndSet(false, true)) return false
+        if (!busyGuard.compareAndSet(false, true)) {
+            pcmSnapshot.fill(0)
+            return false
+        }
 
         val configs = when (mode) {
             BenchmarkMode.FIXED_FIXTURE_4T_5,
@@ -341,99 +355,114 @@ class ThreadBenchmarkViewModel(
                 withContext(ioDispatcher) {
                     val prepStart = clock.currentTimeMillis()
                     val floatPcm = FloatArray(pcmSnapshot.size)
-                    PcmConverter.convertInto(pcmSnapshot, pcmSnapshot.size, floatPcm)
-                    pcmSnapshot.fill(0)
-                    val prepMs = (clock.currentTimeMillis() - prepStart).coerceAtLeast(0L)
-                    val audioDurMs = (floatPcm.size.toLong() * 1000L) / UtteranceBuffer.SAMPLE_RATE_HZ.toLong()
+                    val restore = nativeBridge.getConfiguredThreads().takeIf { it in 1..16 } ?: 4
+                    try {
+                        PcmConverter.convertInto(pcmSnapshot, pcmSnapshot.size, floatPcm)
+                        pcmSnapshot.fill(0)
+                        val prepMs = (clock.currentTimeMillis() - prepStart).coerceAtLeast(0L)
+                        val audioDurMs = (floatPcm.size.toLong() * 1000L) / UtteranceBuffer.SAMPLE_RATE_HZ.toLong()
 
-                    val origThreads = nativeBridge.getConfiguredThreads().takeIf { it in 1..16 } ?: 4
-                    var step = 0
+                        var step = 0
 
-                    // Warm-up: 1 per config in initial order.
-                    for (t in configs) {
-                        if (cancelFlag.get() || generation.get() != myGen) break
-                        step += 1
-                        updateProgress(myGen, t, step, totalSteps, "Warm-up (${t}T)")
-                        nativeBridge.setThreadCount(t)
-                        nativeBridge.transcribe(floatPcm, floatPcm.size, languageCode)
-                        nativeBridge.clearLastTranscript()
-                    }
-
-                    // Measured rounds: rotate configuration order each round to avoid thermal drift bias.
-                    for (round in 0 until measuredPerConfig) {
-                        if (cancelFlag.get() || generation.get() != myGen) break
-                        val roundOrder = BenchmarkStats.rotateOrder(configs, round)
-                        for (t in roundOrder) {
+                        // Warm-up: 1 per config in initial order.
+                        for (t in configs) {
                             if (cancelFlag.get() || generation.get() != myGen) break
                             step += 1
-                            updateProgress(myGen, t, step, totalSteps, "Round ${round + 1}/$measuredPerConfig (${t}T)")
-                            nativeBridge.setThreadCount(t)
-
-                            val cpuBefore = telemetryProvider.readProcessCpuTicks()
-                            val wallBefore = telemetryProvider.readWallClockMs()
-                            val endToStart = clock.currentTimeMillis()
-                            val code = nativeBridge.transcribe(floatPcm, floatPcm.size, languageCode)
-                            val endToEndMs = (clock.currentTimeMillis() - endToStart).coerceAtLeast(0L)
-                            val wallAfter = telemetryProvider.readWallClockMs()
-                            val cpuAfter = telemetryProvider.readProcessCpuTicks()
-
-                            if (code == WhisperNativeBridge.TRANSCRIBE_CANCELLED) {
-                                val tCancel = cancelRequestedAtMs.get()
-                                if (tCancel > 0L) {
-                                    cancelMs = (clock.currentTimeMillis() - tCancel).coerceAtLeast(0L)
-                                }
+                            updateProgress(myGen, t, step, totalSteps, "Warm-up (${t}T)")
+                            if (!nativeBridge.setThreadCount(t) || nativeBridge.getConfiguredThreads() != t) {
+                                errorMsg = "Native thread configuration failed."
                                 break
                             }
-                            if (code == WhisperNativeBridge.TRANSCRIBE_ERROR) {
-                                errorMsg = nativeBridge.getLastError().ifBlank { "Native inference error." }
-                                break
-                            }
-
-                            val cpuPct = computeCpuPercent(cpuBefore, cpuAfter, wallBefore, wallAfter)
-                            val mem = telemetryProvider.readMemory()
-                            val rawText = nativeBridge.getLastTranscriptText()
-                            val normText = WerCalculator.normalizeTokens(rawText).joinToString(" ")
-                            val digestHex = sha256ShortHex(normText)
-                            if (lastWer == null && refText.isNotBlank() && code == WhisperNativeBridge.TRANSCRIBE_SUCCESS) {
-                                lastWer = WerCalculator.compute(refText, rawText)
-                            }
-                            val infMs = nativeBridge.getLastInferenceDurationMs()
-                            val stages = StageTimingsMs(
-                                melMs = nativeBridge.getLastMelMs(),
-                                encodeMs = nativeBridge.getLastEncodeMs(),
-                                decodeMs = nativeBridge.getLastDecodeMs(),
-                                batchdMs = nativeBridge.getLastBatchdMs(),
-                                promptMs = nativeBridge.getLastPromptMs(),
-                                sampleMs = nativeBridge.getLastSampleMs(),
-                                extractMs = nativeBridge.getLastExtractMs()
-                            )
+                            val warmup = nativeBridge.transcribe(floatPcm, floatPcm.size, benchmarkLanguage)
                             nativeBridge.clearLastTranscript()
-
-                            allTrials.add(
-                                BenchmarkTrialSample(
-                                    threadCount = t,
-                                    iterationIndex = round + 1,
-                                    isWarmup = false,
-                                    audioDurationMs = audioDurMs,
-                                    preprocessMs = prepMs,
-                                    inferenceMs = infMs,
-                                    endToTextMs = endToEndMs,
-                                    stages = stages,
-                                    inferenceCpuPercent = cpuPct,
-                                    pssKb = mem.pssKb,
-                                    rssKb = mem.rssKb,
-                                    swapKb = mem.swapKb,
-                                    nativeHeapAllocBytes = mem.nativeHeapAllocBytes,
-                                    outputDigestHex = digestHex
-                                )
-                            )
+                            if (!isCompletedInference(warmup)) {
+                                if (!cancelFlag.get()) errorMsg = "Warm-up failed ($warmup)."
+                                break
+                            }
                         }
-                        if (errorMsg != null) break
-                    }
 
-                    // Ensure default thread count (4) is restored and wipe float PCM immediately.
-                    nativeBridge.setThreadCount(if (mode.isFixedFixture) WhisperConfig.DEFAULT_THREAD_COUNT else origThreads)
-                    floatPcm.fill(0f)
+                        // Measured rounds: rotate configuration order each round to avoid thermal drift bias.
+                        for (round in 0 until measuredPerConfig) {
+                            if (errorMsg != null) break
+                            if (cancelFlag.get() || generation.get() != myGen) break
+                            val roundOrder = BenchmarkStats.rotateOrder(configs, round)
+                            for (t in roundOrder) {
+                                if (cancelFlag.get() || generation.get() != myGen) break
+                                step += 1
+                                updateProgress(myGen, t, step, totalSteps, "Round ${round + 1}/$measuredPerConfig (${t}T)")
+                                if (!nativeBridge.setThreadCount(t) || nativeBridge.getConfiguredThreads() != t) {
+                                    errorMsg = "Native thread configuration failed."
+                                    break
+                                }
+
+                                val cpuBefore = telemetryProvider.readProcessCpuTicks()
+                                val wallBefore = telemetryProvider.readWallClockMs()
+                                val endToStart = clock.currentTimeMillis()
+                                val code = nativeBridge.transcribe(floatPcm, floatPcm.size, benchmarkLanguage)
+                                val endToEndMs = (clock.currentTimeMillis() - endToStart).coerceAtLeast(0L)
+                                val wallAfter = telemetryProvider.readWallClockMs()
+                                val cpuAfter = telemetryProvider.readProcessCpuTicks()
+
+                                if (code == WhisperNativeBridge.TRANSCRIBE_CANCELLED) {
+                                    cancelFlag.set(true)
+                                    val tCancel = cancelRequestedAtMs.get()
+                                    if (tCancel > 0L) {
+                                        cancelMs = (clock.currentTimeMillis() - tCancel).coerceAtLeast(0L)
+                                    }
+                                    break
+                                }
+                                if (!isCompletedInference(code)) {
+                                    errorMsg = nativeBridge.getLastError().ifBlank { "Native inference error." }
+                                    break
+                                }
+
+                                val cpuPct = computeCpuPercent(cpuBefore, cpuAfter, wallBefore, wallAfter)
+                                val mem = telemetryProvider.readMemory()
+                                val rawText = nativeBridge.getLastTranscriptText()
+                                val normText = WerCalculator.normalizeTokens(rawText).joinToString(" ")
+                                val digestHex = sha256ShortHex(normText)
+                                if (!mode.isFixedFixture && lastWer == null && refText.isNotBlank() && code == WhisperNativeBridge.TRANSCRIBE_SUCCESS) {
+                                    lastWer = WerCalculator.compute(refText, rawText)
+                                }
+                                val infMs = nativeBridge.getLastInferenceDurationMs()
+                                val stages = StageTimingsMs(
+                                    melMs = nativeBridge.getLastMelMs(),
+                                    encodeMs = nativeBridge.getLastEncodeMs(),
+                                    decodeMs = nativeBridge.getLastDecodeMs(),
+                                    batchdMs = nativeBridge.getLastBatchdMs(),
+                                    promptMs = nativeBridge.getLastPromptMs(),
+                                    sampleMs = nativeBridge.getLastSampleMs(),
+                                    extractMs = nativeBridge.getLastExtractMs()
+                                )
+                                nativeBridge.clearLastTranscript()
+
+                                allTrials.add(
+                                    BenchmarkTrialSample(
+                                        threadCount = t,
+                                        iterationIndex = round + 1,
+                                        isWarmup = false,
+                                        audioDurationMs = audioDurMs,
+                                        preprocessMs = prepMs,
+                                        inferenceMs = infMs,
+                                        endToTextMs = endToEndMs,
+                                        stages = stages,
+                                        inferenceCpuPercent = cpuPct,
+                                        pssKb = mem.pssKb,
+                                        rssKb = mem.rssKb,
+                                        swapKb = mem.swapKb,
+                                        nativeHeapAllocBytes = mem.nativeHeapAllocBytes,
+                                        outputDigestHex = digestHex
+                                    )
+                                )
+                            }
+                            if (errorMsg != null) break
+                        }
+
+                    } finally {
+                        floatPcm.fill(0f)
+                        nativeBridge.clearLastTranscript()
+                        nativeBridge.setThreadCount(restore)
+                    }
                 }
             } finally {
                 pcmSnapshot.fill(0)
@@ -446,6 +475,25 @@ class ThreadBenchmarkViewModel(
             val thermalEnd = telemetryProvider.readThermalStatusLabel()
             val summaries = BenchmarkStats.summarizeByThreadCount(allTrials)
             val variantTag = nativeBridge.getBuildVariant()
+            // Export only completed, synthetic Base runs. No transcript, digest or microphone data.
+            if (BuildConfig.BUILD_TYPE == "profileableR8" && mode.isFixedFixture &&
+                !cancelFlag.get() && errorMsg == null && allTrials.size == measuredPerConfig &&
+                allTrials.all { it.threadCount == 4 && it.audioDurationMs == 4500L } &&
+                nativeBridge.getModelType().equals("base", ignoreCase = true) &&
+                nativeBridge.getModelVocabSize() == 51865 && nativeBridge.getModelAudioCtx() == 1500 &&
+                nativeBridge.getModelDataType().startsWith("MOSTLY_F16") &&
+                variantTag == ArmBuildVariant.fromId(BuildConfig.NOVA_ARM_VARIANT).label
+            ) {
+                val before = thermalStart.substringBefore(' ').toIntOrNull() ?: -1
+                val after = thermalEnd.substringBefore(' ').toIntOrNull() ?: -1
+                val rows = allTrials.joinToString(";") { trial ->
+                    with(trial) {
+                        "$inferenceMs,${stages.encodeMs},${stages.decodeMs},${inferenceCpuPercent ?: -1.0}," +
+                            "${pssKb ?: -1L},${rssKb ?: -1L},${swapKb ?: -1L}"
+                    }
+                }
+                Log.i("NovaArm4T", "v1|${BuildConfig.NOVA_ARM_VARIANT}|$before|$after|$rows")
+            }
 
             _uiState.value = _uiState.value.copy(
                 isRunning = false,
@@ -501,8 +549,11 @@ class ThreadBenchmarkViewModel(
             currentIterationLabel = "Cleared",
             statusMessage = "Temporary benchmark audio cleared."
         )
-        busyGuard.set(false)
+        // The running job owns the guard until the native call returns.
     }
+
+    private fun isCompletedInference(code: Int) =
+        code == WhisperNativeBridge.TRANSCRIBE_SUCCESS || code == WhisperNativeBridge.TRANSCRIBE_NO_SPEECH
 
     private fun updateProgress(gen: Long, threads: Int, step: Int, total: Int, label: String) {
         if (generation.get() != gen) return

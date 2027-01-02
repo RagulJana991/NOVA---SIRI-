@@ -243,6 +243,42 @@ class ThreadBenchmarkTest {
     }
 
     @Test
+    fun fixedFixtureRequiresNoRecordingAndNeverScoresWordErrors() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val native = FakeWhisperNative()
+        val vm = ThreadBenchmarkViewModel(
+            FakeAudioEngine(), AudioCoordinator(), native, FakeTelemetry(), FakeClock(),
+            dispatcher, kotlinx.coroutines.CoroutineScope(dispatcher)
+        )
+        vm.selectMode(BenchmarkMode.FIXED_FIXTURE_4T_5)
+        assertTrue(vm.startBenchmark("ta"))
+        advanceUntilIdle()
+        val result = vm.uiState.value
+        assertEquals(6, native.transcribeCalls)
+        assertEquals(4, result.summaries.single().threadCount)
+        assertEquals(5, result.summaries.single().measuredRuns)
+        assertTrue(result.werResult == null)
+        assertFalse(result.hasVolatileSample)
+    }
+
+    @Test
+    fun cancelledWarmupDoesNotPublishTimings() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val native = FakeWhisperNative()
+        native.requestCancel()
+        val vm = ThreadBenchmarkViewModel(
+            FakeAudioEngine(), AudioCoordinator(), native, FakeTelemetry(), FakeClock(),
+            dispatcher, kotlinx.coroutines.CoroutineScope(dispatcher)
+        )
+        vm.selectMode(BenchmarkMode.FIXED_FIXTURE_4T_5)
+        assertTrue(vm.startBenchmark())
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.summaries.isEmpty())
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertEquals(1, native.transcribeCalls)
+    }
+
+    @Test
     fun cancelAndLeaveClearBenchmarkSampleSafely() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val native = FakeWhisperNative()

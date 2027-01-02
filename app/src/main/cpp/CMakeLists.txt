@@ -158,3 +158,15 @@ target_link_libraries(
     ggml
     ${LOG_LIB}
 )
+
+
+# Validate the actual compiler environment of ggml-cpu, not the portable JNI target.
+if(TARGET ggml-cpu)
+    target_sources(ggml-cpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nova_isa_check.cpp")
+    target_compile_definitions(ggml-cpu PRIVATE
+        NOVA_CHECK_FP16=${NOVA_ARM_REQ_FP16}
+        NOVA_CHECK_DOTPROD=${NOVA_ARM_REQ_DOTPROD}
+        NOVA_CHECK_I8MM=${NOVA_ARM_REQ_I8MM})
+elseif(NOT NOVA_ARM_VARIANT_LOWER STREQUAL "arm0")
+    message(FATAL_ERROR "Cannot validate tuned GGML build: ggml-cpu target missing")
+endif()

@@ -65,7 +65,7 @@ fun ThreadBenchmarkCard(
                 val selected = mode == state.selectedMode
                 OutlinedButton(
                     onClick = { onSelectMode(mode) },
-                    enabled = !state.isRunning,
+                    enabled = !state.isRunning && !state.isCapturingSample,
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(
                         1.dp,
@@ -85,63 +85,64 @@ fun ThreadBenchmarkCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Reference Sentence (for numeric WER only)",
-            style = MaterialTheme.typography.bodySmall,
-            color = NovaPalette.TextSecondary
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            BenchmarkStats.REFERENCE_SENTENCES.forEachIndexed { idx, (_, text) ->
-                val selected = idx == state.selectedRefIndex
-                OutlinedButton(
-                    onClick = { onSelectRef(idx) },
-                    enabled = !state.isRunning,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (selected) NovaPalette.ElectricBlue else NovaPalette.SurfaceBorder
-                    ),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (selected) NovaPalette.ElectricBlueSoft else NovaPalette.Background
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = "Ref ${idx + 1}: ${text.take(18)}…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) NovaPalette.TextPrimary else NovaPalette.TextSecondary
-                    )
+        if (!state.selectedMode.isFixedFixture) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Reference Sentence (for numeric WER only)",
+                style = MaterialTheme.typography.bodySmall,
+                color = NovaPalette.TextSecondary
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                BenchmarkStats.REFERENCE_SENTENCES.forEachIndexed { idx, (_, text) ->
+                    val selected = idx == state.selectedRefIndex
+                    OutlinedButton(
+                        onClick = { onSelectRef(idx) },
+                        enabled = !state.isRunning && !state.isCapturingSample,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) NovaPalette.ElectricBlue else NovaPalette.SurfaceBorder
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (selected) NovaPalette.ElectricBlueSoft else NovaPalette.Background
+                        ),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "Ref ${idx + 1}: ${text.take(18)}…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) NovaPalette.TextPrimary else NovaPalette.TextSecondary
+                        )
+                    }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = if (state.isCapturingSample) onStopCaptureClick else onCaptureSampleClick,
-                enabled = !state.isRunning && (state.isCapturingSample || isModelLoaded),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(46.dp),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.isCapturingSample) NovaPalette.Cyan else NovaPalette.ElectricBlue,
-                    contentColor = if (state.isCapturingSample) NovaPalette.Background else NovaPalette.TextPrimary,
-                    disabledContainerColor = NovaPalette.SurfaceElevated
-                )
-            ) {
-                Text(
-                    if (state.isCapturingSample) "Stop Capture" else "Capture Sample",
-                    style = MaterialTheme.typography.labelMedium
-                )
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!state.selectedMode.isFixedFixture) {
+                Button(
+                    onClick = if (state.isCapturingSample) onStopCaptureClick else onCaptureSampleClick,
+                    enabled = !state.isRunning && (state.isCapturingSample || isModelLoaded),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (state.isCapturingSample) NovaPalette.Cyan else NovaPalette.ElectricBlue,
+                        contentColor = if (state.isCapturingSample) NovaPalette.Background else NovaPalette.TextPrimary,
+                        disabledContainerColor = NovaPalette.SurfaceElevated
+                    )
+                ) {
+                    Text(
+                        if (state.isCapturingSample) "Stop Capture" else "Capture Sample",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
             val canStart = !state.isRunning && !state.isCapturingSample && isModelLoaded &&
                 (state.hasVolatileSample || state.selectedMode.isFixedFixture)
